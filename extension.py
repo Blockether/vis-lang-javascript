@@ -105,7 +105,7 @@ vis.extension.register(
     vis.Extension(
         name="vis-lang-javascript",
         description="JavaScript and TypeScript tools on Node.js and Bun: test runs and a managed REPL.",
-        version="0.2.9",
+        version="0.2.10",
         alias="js",
         symbols=[
             vis.Symbol(
