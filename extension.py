@@ -24,7 +24,7 @@ def _bind(
     setattr(
         JavaScriptTools,
         name,
-        vis.method(
+        vis.extension.method(
             tag=tag,
             activity=presentation.activity(
                 label, build, show_start=show_start, describe=describe
@@ -101,14 +101,16 @@ GRANTS = [
     if home is not None and home.is_dir()
 ]
 
-vis.register_extension(
+vis.extension.register(
     vis.Extension(
         name="vis-lang-javascript",
         description="JavaScript and TypeScript tools on Node.js and Bun: test runs and a managed REPL.",
-        version="0.2.8",
+        version="0.2.9",
         alias="js",
         symbols=[
-            vis.Symbol(JavaScriptTools(workspace_root=vis.workspace_root), name="js")
+            vis.Symbol(
+                JavaScriptTools(workspace_root=vis.ctx.workspace.root), name="js"
+            )
         ],
         prompt=PROMPT,
         grants=GRANTS,

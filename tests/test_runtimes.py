@@ -178,6 +178,6 @@ def test_test_tools_and_their_children_use_the_pinned_node(tmp_path, nvm, name):
 
 def test_extension_grants_the_nvm_installations(nvm, monkeypatch):
     [entrypoint] = Path(__file__).resolve().parents[1].glob("extension.py")
-    monkeypatch.setattr(vis, "register_extension", lambda extension: None)
+    monkeypatch.setattr(vis.extension, "register", lambda extension: None)
     grants = runpy.run_path(str(entrypoint))["GRANTS"]
     assert nvm / "versions" / "node" in {Path(grant.path) for grant in grants}

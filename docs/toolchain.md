@@ -57,7 +57,7 @@ by itself, and Bun starts with `--no-env-file`. `env_file` names a dotenv file, 
 are `NAME=value`, optionally after `export`, and variables are not expanded. `NODE_OPTIONS` and
 `BUN_OPTIONS` from the file are skipped, because they would load other code into the REPL.
 
-The variables that a `before` op hook on `js.repl_start` adds with `vis.with_env` win over the
+The variables that a `before` op hook on `js.repl_start` adds with `vis.hook.env` win over the
 file. A live REPL with other variables is refused.
 
 ### Evaluation

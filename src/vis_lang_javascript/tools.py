@@ -143,7 +143,7 @@ class JavaScriptTools:
         A live REPL is never replaced, because its state is the work: "auto"
         keeps it, and a live REPL on another named runtime is refused. It gets
         the variables that a `before` op hook on `js.repl_start` adds with
-        `vis.with_env`, over those of env_file; NODE_OPTIONS and BUN_OPTIONS
+        `vis.hook.env`, over those of env_file; NODE_OPTIONS and BUN_OPTIONS
         from the file are skipped. A live REPL with other variables is refused.
 
         With nest, the REPL loads the built app (build it first) up to its
