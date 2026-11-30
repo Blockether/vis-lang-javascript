@@ -252,7 +252,7 @@ def _kept(cwd):
     except Exception:
         return None
     line = str(shell.command or "")
-    if str(shell.status) != "running":
+    if shell.poll() is not None:
         return None
     command_info = _kept_command(line)
     if command_info is None:

@@ -4,11 +4,18 @@ import os
 import shutil
 from pathlib import Path
 
-import blockether.vis.extension as vis
+from blockether import vis
 from vis_lang_interface import presentation, prompt
 
 from vis_lang_javascript.runtimes import nvm_directory
 from vis_lang_javascript.tools import JavaScriptTools
+
+extension = vis.Extension(
+    name="vis-lang-javascript",
+    description="JavaScript and TypeScript tools on Node.js and Bun: test runs and a managed REPL.",
+    version="0.3.0",
+    alias="js",
+)
 
 
 def _bind(
@@ -16,7 +23,7 @@ def _bind(
     label,
     build,
     *,
-    tag: vis.SymbolTag = "observation",
+    tag: vis.types.ToolTag = "observation",
     show_start=True,
     describe=None,
 ):
@@ -24,7 +31,7 @@ def _bind(
     setattr(
         JavaScriptTools,
         name,
-        vis.extension.method(
+        extension.method(
             tag=tag,
             activity=presentation.activity(
                 label, build, show_start=show_start, describe=describe
@@ -91,28 +98,16 @@ def _home(program):
     return Path(os.path.realpath(found)).parents[1] if found else None
 
 
-GRANTS = [
-    vis.Grant(home, reason=f"Run {label} for REPLs and tests.")
-    for home, label in [
-        (_home("node"), "Node.js"),
-        (_home("bun"), "Bun"),
-        (nvm_directory() / "versions" / "node", "Node.js from nvm"),
-    ]
-    if home is not None and home.is_dir()
-]
+for home, label in (
+    (_home("node"), "Node.js"),
+    (_home("bun"), "Bun"),
+    (nvm_directory() / "versions" / "node", "Node.js from nvm"),
+):
+    if home is not None and home.is_dir():
+        extension.grant(home, reason=f"Run {label} for REPLs and tests.")
 
-vis.extension.register(
-    vis.Extension(
-        name="vis-lang-javascript",
-        description="JavaScript and TypeScript tools on Node.js and Bun: test runs and a managed REPL.",
-        version="0.2.10",
-        alias="js",
-        symbols=[
-            vis.Symbol(
-                JavaScriptTools(workspace_root=vis.ctx.workspace.root), name="js"
-            )
-        ],
-        prompt=PROMPT,
-        grants=GRANTS,
-    )
+extension.expose(
+    JavaScriptTools(workspace_root=vis.context.workspace_root),
+    name="js",
 )
+extension.prompt = PROMPT
