@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 from blockether import vis
-from vis_lang_interface import presentation, prompt
+from vis_lang_interface import presentation
 
 from vis_lang_javascript.runtimes import nvm_directory
 from vis_lang_javascript.tools import JavaScriptTools
@@ -75,21 +75,13 @@ _bind(
     describe=presentation.code_argument("javascript"),
 )
 
-PROMPT = prompt.routing(
-    "JavaScript and TypeScript",
-    "js",
-    ("run_tests", "repl_start", "repl_status", "repl_eval", "repl_stop"),
-    notes=(
-        "`js.repl_eval` runs JavaScript or TypeScript in the REPL that `js.repl_start` started."
-        " Load modules with `require()` or `await import()`.",
-        '`runtime="auto"` picks Bun for a Bun project, else Node. A `.nvmrc` or `.node-version`'
-        " file selects the Node version.",
-        "`js.run_tests` runs the Vitest or Jest of the project, else bun test or node:test.",
-        '`js.repl_start(nest="auto")` loads a built NestJS app without listening;'
-        " `doc(js.repl_start)` lists its functions.",
-    ),
-    tools=JavaScriptTools,
-)
+PROMPT = """JavaScript and TypeScript (Node.js or Bun):
+- Test -> js.run_tests (project runner, not shell).
+- Start or reuse a REPL for this directory -> js.repl_start (NestJS: nest="auto").
+- Check for a live REPL -> js.repl_status (it persists between calls).
+- Evaluate in that REPL -> js.repl_eval (require() or await import()).
+- Stop the REPL -> js.repl_stop.
+- Need arguments or options -> doc(tool)."""
 
 
 def _home(program):
