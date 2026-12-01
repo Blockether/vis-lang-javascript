@@ -3,6 +3,8 @@
 import os
 import shlex
 import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 from test_runtimes import fake_node
@@ -280,3 +282,53 @@ def test_pinned_and_legacy_node_repls_keep_their_state_after_reattach(
         assert tools.repl_eval("stored", cwd=cwd).value == "17"
     finally:
         tools.repl_stop(cwd=cwd)
+
+
+def _idle_driver(tmp_path, program, limit):
+    chosen = runtimes.BUN if program == "bun" else runtimes.NODE
+    for source in Path(repl.__file__).parent.glob("*.[cm]js"):
+        shutil.copy(source, tmp_path / source.name)
+    env = {
+        **os.environ,
+        "VIS_LANG_IDLE_S": str(limit),
+        "VIS_LANG_RENDEZVOUS": str(tmp_path),
+    }
+    return subprocess.Popen(
+        list(repl.command(chosen)),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        text=True,
+    )
+
+
+# A kept REPL that nobody called held its runtime until the session ended.
+def test_an_idle_repl_ends_itself(tmp_path, runtime):
+    driver = _idle_driver(tmp_path, runtime, 0.3)
+    try:
+        assert driver.wait(timeout=10) == 0
+        assert "no request" in driver.stderr.read()
+    finally:
+        driver.kill()
+
+
+def test_a_running_eval_keeps_the_repl_alive(tmp_path, runtime):
+    driver = _idle_driver(tmp_path, runtime, 0.3)
+    try:
+        code = "await new Promise((done) => setTimeout(done, 1500)); 7"
+        driver.stdin.write('{"id": "a", "code": "%s"}\n' % code)
+        driver.stdin.flush()
+        assert '"a"' in driver.stdout.readline()
+        assert driver.wait(timeout=10) == 0
+    finally:
+        driver.kill()
+
+
+def test_no_idle_limit_keeps_the_repl(tmp_path, node):
+    driver = _idle_driver(tmp_path, node, 0)
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            driver.wait(timeout=1)
+    finally:
+        driver.kill()

@@ -58,20 +58,38 @@ if (stop && fs.existsSync(stop)) {
   watcher.unref();
 }
 
+// The REPL ends itself after VIS_LANG_IDLE_S seconds (default 900, 0 = never)
+// without a request, but never while a request runs. A kept REPL outlives the
+// Python process that started it, so nobody else can end it.
+const idleLimit = Number(process.env.VIS_LANG_IDLE_S || 900);
+const idleS = Number.isFinite(idleLimit) && idleLimit >= 0 ? idleLimit : 900;
+let pending = 0;
+let since = Date.now();
+const settled = () => { pending -= 1; since = Date.now(); };
+if (idleS > 0) {
+  setInterval(() => {
+    if (pending > 0 || repl.busy || Date.now() - since < idleS * 1000) return;
+    fs.writeSync(2, `vis-lang-javascript: no request for ${idleS} s, so the REPL ends\n`);
+    process.exit(0);
+  }, Math.min(60, Math.max(0.05, idleS / 10)) * 1000).unref();
+}
+
 let queue = setup.catch(() => {});
 const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 lines.on('line', (line) => {
+  since = Date.now();
   let req;
   try { req = JSON.parse(line); } catch (err) { return answer({ ok: false, exc: 'bad request: ' + err.message }); }
   if (req.op === 'ping') {
     return answer({ id: req.id, ok: true, pong: !repl.busy, runtime: repl.runtime, version: repl.version, binary: process.execPath, interrupted: repl.lastInterrupt });
   }
+  pending += 1;
   if (req.op === 'setup') {
     return setup.then(
       (res) => answer({ id: req.id, ok: true, ...res }),
       (err) => answer({ id: req.id, ok: false, exc: errorText(err) }),
-    );
+    ).finally(settled);
   }
-  queue = queue.then(async () => answer({ id: req.id, ...(await evaluate(String(req.code ?? ''))) }));
+  queue = queue.then(async () => answer({ id: req.id, ...(await evaluate(String(req.code ?? ''))) })).finally(settled);
 });
 lines.on('close', () => process.exit(0));

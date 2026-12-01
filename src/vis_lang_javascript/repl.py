@@ -8,7 +8,7 @@ evaluations, and TypeScript loses its types before it runs.
 
 The runtime holds its own channels open and runs under a shell id, so it
 outlives a sandbox restart: the next Python process attaches to it, with its
-state. Only `stop` and the end of the session end it.
+state. `stop`, the end of the session and 15 minutes with no request end it.
 """
 
 from __future__ import annotations
