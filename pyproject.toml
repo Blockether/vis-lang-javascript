@@ -1,6 +1,6 @@
 [project]
 name = "vis-lang-javascript"
-version = "0.3.0"
+version = "0.3.1"
 description = "JavaScript and TypeScript tools for Vis on Node.js and Bun: test runs and a managed REPL."
 keywords = ["javascript", "typescript"]
 requires-python = ">=3.12"

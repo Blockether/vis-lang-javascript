@@ -13,7 +13,7 @@ from vis_lang_javascript.tools import JavaScriptTools
 extension = vis.Extension(
     name="vis-lang-javascript",
     description="JavaScript and TypeScript tools on Node.js and Bun: test runs and a managed REPL.",
-    version="0.3.0",
+    version="0.3.1",
     alias="js",
 )
 
