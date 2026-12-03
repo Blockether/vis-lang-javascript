@@ -4,7 +4,6 @@ import os
 import shlex
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 from test_runtimes import fake_node
@@ -286,8 +285,8 @@ def test_pinned_and_legacy_node_repls_keep_their_state_after_reattach(
 
 def _idle_driver(tmp_path, program, limit):
     chosen = runtimes.BUN if program == "bun" else runtimes.NODE
-    for source in Path(repl.__file__).parent.glob("*.[cm]js"):
-        shutil.copy(source, tmp_path / source.name)
+    for name, source in repl.SOURCES.items():
+        (tmp_path / name).write_text(source, encoding="utf-8")
     env = {
         **os.environ,
         "VIS_LANG_IDLE_S": str(limit),

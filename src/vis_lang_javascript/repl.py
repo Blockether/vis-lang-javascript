@@ -30,8 +30,15 @@ from vis_lang_interface.process import attach_shell
 from vis_lang_javascript import runtimes
 
 HERE = Path(__file__).parent
+# Vis joins both source paths into one import root. A checkout keeps the
+# shared driver in the Babashka package, so the installer can stage it alone.
+DRIVER_DIR = (
+    HERE
+    if (HERE / "driver.mjs").is_file()
+    else HERE.parents[1] / "babashka" / "resources" / HERE.name
+)
 SOURCES = {
-    name: (HERE / name).read_text(encoding="utf-8")
+    name: (DRIVER_DIR / name).read_text(encoding="utf-8")
     for name in ("driver.mjs", "core.mjs", "cancel.cjs", "nest.cjs")
 }
 """The runtime's own files, placed together in its rendezvous."""

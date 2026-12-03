@@ -1,0 +1,11 @@
+{:paths ["src" "resources"]
+ :deps {com.blockether/vis-lang-interface
+        {:git/url "https://github.com/Blockether/vis-lang-interface.git"
+         :git/sha "803e0d7bc21b5df6e57593f30fd0e90e8b666798"
+         :deps/root "babashka"}}
+ :tasks {test {:extra-paths ["test" "test/resources"]
+               :requires ([vis-lang-javascript.core-test :as test])
+               :task (test/-main)}
+         parity {:extra-paths ["test" "test/resources"]
+                 :requires ([vis-lang-javascript.parity :as parity])
+                 :task (apply parity/-main *command-line-args*)}}}

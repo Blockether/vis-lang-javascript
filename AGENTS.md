@@ -5,7 +5,8 @@ JavaScript and TypeScript tests and REPL for Node.js and Bun.
 ## Invariants
 
 - `src/vis_lang_javascript/` is ordinary Python. Only `extension.py` mentions Vis. No local parser or tree-sitter.
-- `driver.mjs` serves both runtimes with one protocol and result shape; Node 22.18 or Bun 1.4.5 minimum.
+- Keep one copy of the Node and Bun REPL driver in `babashka/resources/vis_lang_javascript/`.
+  The Python installer copies it from its declared source paths. Node 22.18 or Bun 1.4.5 minimum.
 - Keep one REPL per project across sandbox restarts (`test_repl.py`); never replace a live REPL.
 
 ## Decide

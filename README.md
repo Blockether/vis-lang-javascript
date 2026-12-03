@@ -17,6 +17,22 @@ default.
 Install Jest or Vitest in each project that declares it in `package.json`. Projects without
 either run on bun test or node:test.
 
+## Select the Vis runtime
+
+Set `vis-agent set runtime python` or `vis-agent set runtime babashka` before you install the extension.
+The gateway installs the implementation for that runtime. Use a Vis build that supports Babashka
+extensions for a Babashka session. The Babashka implementation does not need Vis Python.
+Both implementations need Node.js or Bun for the project.
+
+In a Babashka session, call the same tools with Clojure syntax:
+
+```clojure
+(js/run-tests {:paths ["src"] :keyword "parser"})
+(js/repl-start {})
+(js/repl-eval "1 + 1" {})
+(js/repl-stop {})
+```
+
 ## Use in `py3`
 
 | Tool | Purpose |
@@ -52,7 +68,14 @@ print(result.failed)
 ```bash
 npm ci --prefix tests/fixtures/nest-app
 uv run pytest tests -q
+(cd babashka && bb test)
 ```
 
-A test that needs `node` or `bun` on `PATH` is skipped without it. The NestJS tests are skipped
-without the fixture's `node_modules`. Format and lint with `uv run ruff format` and `uv run ruff check`.
+The Babashka suite needs `node` on `PATH`. It tests Bun when `bun` is on `PATH`.
+The NestJS tests need the fixture's `node_modules`. For the Babashka NestJS test, build the fixture with
+`node node_modules/typescript/bin/tsc -p tsconfig.json` from `tests/fixtures/nest-app` before `bb test`.
+Format and lint Python with `uv run ruff format` and `uv run ruff check`.
+
+To check the extension contract and compare results across runtimes, set `VIS_CONTRACT_DIR` to
+`packages/vis-contract/resources/vis-contract/schema` in a Vis checkout. Then run
+`uv run pytest tests/test_dual_contract.py -q`.

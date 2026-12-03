@@ -10,11 +10,11 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.14"]
+dev = ["jsonschema>=4.22", "pytest>=8", "ruff>=0.14"]
 
 [tool.vis]
 category = "tools"
-source_paths = ["src"]
+source_paths = ["src", "babashka/resources"]
 
 [tool.ruff]
 extend-exclude = ["*.md"]
