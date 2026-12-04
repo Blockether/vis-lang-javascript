@@ -186,26 +186,36 @@ def _node(directory):
                 "node is not on PATH and nvm has no installed default."
                 " Run nvm install or put Node on PATH."
             )
-    chosen = replace(NODE, binary=os.path.abspath(binary), source=source)
+    return _checked_version(
+        replace(NODE, binary=os.path.abspath(binary), source=source), directory
+    )
+
+
+def _checked_version(chosen, directory):
+    binary = chosen.binary or chosen.name
+    location = f"{binary} ({chosen.source})"
     try:
         checked = process.run(
-            [chosen.binary, "--version"],
+            [binary, "--version"],
             cwd=directory,
             env=chosen.child_env(process.call_env()),
             timeout_s=10,
         )
     except process.ToolTimeout as ex:
-        raise ToolMissing(
-            f"{chosen.binary} ({source}) did not answer --version."
-        ) from ex
+        raise ToolMissing(f"{location} did not answer --version.") from ex
     version = checked.out.strip()
     parts = version_parts(version)
-    if not checked.is_ok or not version.startswith("v") or not parts:
-        raise ToolMissing(f"{chosen.binary} ({source}) did not report a Node version.")
-    if parts < NODE.minimum:
+    if (
+        not checked.is_ok
+        or not parts
+        or (chosen.name == "node" and not version.startswith("v"))
+    ):
+        raise ToolMissing(f"{location} did not report a {chosen.label} version.")
+    if parts < chosen.minimum:
+        minimum = ".".join(map(str, chosen.minimum))
         raise ToolMissing(
-            f"Node {version} from {source} ({chosen.binary}) is too old."
-            " Use Node 22.18 or newer."
+            f"{chosen.label} {version} from {chosen.source} ({binary}) is too old."
+            f" Use {chosen.label} {minimum} or newer."
         )
     return replace(chosen, version=version)
 
@@ -231,4 +241,4 @@ def choose(directory, runtime="auto"):
             else f"runtime={chosen.name!r} was asked for"
         )
         raise ToolMissing(f"{chosen.name} is not on PATH, and {why}.")
-    return chosen
+    return _checked_version(replace(chosen, source="PATH"), directory)

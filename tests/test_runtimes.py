@@ -158,6 +158,17 @@ def test_the_chosen_node_must_meet_the_minimum(tmp_path, nvm):
         runner.run([], root=tmp_path)
 
 
+def test_the_chosen_bun_must_meet_the_minimum(tmp_path, monkeypatch):
+    binary = tmp_path / "bun"
+    binary.write_text("#!/bin/sh\necho 1.4.4\n")
+    binary.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(ToolMissing, match=r"1\.4\.4.*1\.4\.5"):
+        runner.run([], root=tmp_path, runtime="bun")
+    binary.write_text("#!/bin/sh\necho 1.4.5\n")
+    assert runtimes.choose(tmp_path, "bun").version == "1.4.5"
+
+
 @pytest.mark.parametrize("name", ["node", "jest", "vitest"])
 def test_test_tools_and_their_children_use_the_pinned_node(tmp_path, nvm, name):
     (tmp_path / ".nvmrc").write_text("24.11.0\n")

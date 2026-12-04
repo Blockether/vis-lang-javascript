@@ -142,6 +142,21 @@ def test_a_timeout_abandons_a_promise_that_never_settles(project):
     assert tools.repl_eval("1 + 1", cwd=cwd).value == "2"
 
 
+def test_the_next_fetch_in_an_interrupted_eval_is_refused(project):
+    tools, cwd = project
+    tools.repl_start(cwd=cwd)
+    with pytest.raises(ReplError, match="interrupted at its next I/O call"):
+        tools.repl_eval(
+            "await new Promise(r => setTimeout(r, 800)); await fetch('data:,ok')",
+            cwd=cwd,
+            timeout_ms=500,
+        )
+    assert (
+        tools.repl_eval("await (await fetch('data:,ok')).text()", cwd=cwd).value
+        == "'ok'"
+    )
+
+
 def test_a_second_start_keeps_the_live_repl(project):
     tools, cwd = project
     tools.repl_start(cwd=cwd)
