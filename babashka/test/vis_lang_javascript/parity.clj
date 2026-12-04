@@ -9,15 +9,14 @@
   (walk/postwalk (fn [x] (if (map? x) (update-keys x #(keyword (str/replace (name %) from to))) x)) value))
 
 (defn -main [cwd fixture]
-  (let [steps (:tools (json/parse-string (slurp fixture) true))
-        tools (into {} (map (fn [{:keys [id fn]}] [(name id) fn]))
-                    (get-in (load-file "extension.bb") [:vis/extension :tools]))]
+  (load-file "extension.bb")
+  (let [steps (:tools (json/parse-string (slurp fixture) true))]
     (host/with-workspace
       (fn [_]
         (println
          (json/generate-string
           (mapv (fn [{:keys [id options args]}]
-                  (let [tool (get tools id)
+                  (let [tool (ns-resolve 'vis-lang-javascript.extension (symbol (str/replace id "_" "-")))
                         result (apply tool (concat args [(assoc (swap-keys "_" "-" options) :cwd cwd)]))]
                     (swap-keys "-" "_" result)))
                 steps)))))))
