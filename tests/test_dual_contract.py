@@ -41,7 +41,7 @@ def test_contract(schemas):
     documents, registry = schemas
     contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
     Draft202012Validator(documents["extension"], registry=registry).validate(contract)
-    assert {row["id"] for row in contract["tools"]} == {
+    assert {row["id"] for row in contract["groups"][0]["methods"]} == {
         "run_tests",
         "repl_start",
         "repl_status",
@@ -49,7 +49,7 @@ def test_contract(schemas):
         "repl_stop",
     }
     for implementation in contract["implementations"].values():
-        assert (ROOT / implementation["entry"]).is_file()
+        assert (ROOT / implementation.partition("#")[0]).is_file()
 
 
 def fixture_project(root, report):
@@ -101,7 +101,7 @@ def test_runtime_parity(tmp_path, node, schemas):
     python = json.loads(json.dumps(python))
     babashka = json.loads(bb.stdout)
     contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
-    results = {row["id"]: row["result"] for row in contract["tools"]}
+    results = {row["id"]: row["result"] for row in contract["groups"][0]["methods"]}
     for step, a, b in zip(steps, python, babashka, strict=True):
         validator = Draft202012Validator(results[step["id"]], registry=registry)
         validator.validate(a)

@@ -1,6 +1,5 @@
 """The runtime a project uses comes from its lockfile or package manager."""
 
-import runpy
 from pathlib import Path
 
 import pytest
@@ -186,8 +185,6 @@ def test_test_tools_and_their_children_use_the_pinned_node(tmp_path, nvm, name):
     assert "child=v24.11.0" in answer.output
 
 
-def test_extension_grants_the_nvm_installations(nvm, monkeypatch):
-    [entrypoint] = Path(__file__).resolve().parents[1].glob("extension.py")
-    extension = runpy.run_path(str(entrypoint))["extension"]
-    grants = extension.to_declaration()["grants"]
+def test_extension_grants_the_nvm_installations(nvm, monkeypatch, load_entry):
+    grants = load_entry()["extension"]._bind_reply()["grants"]
     assert nvm / "versions" / "node" in {Path(grant["path"]) for grant in grants}

@@ -10,12 +10,7 @@ from vis_lang_interface import presentation
 from vis_lang_javascript.runtimes import nvm_directory
 from vis_lang_javascript.tools import JavaScriptTools
 
-extension = vis.Extension(
-    name="vis-lang-javascript",
-    description="JavaScript and TypeScript tools on Node.js and Bun: test runs and a managed REPL.",
-    version="0.3.1",
-    alias="js",
-)
+extension = vis.Extension()
 
 
 def _bind(
@@ -23,7 +18,6 @@ def _bind(
     label,
     build,
     *,
-    tag: vis.types.ToolTag = "observation",
     show_start=True,
     describe=None,
 ):
@@ -32,7 +26,6 @@ def _bind(
         JavaScriptTools,
         name,
         extension.method(
-            tag=tag,
             activity=presentation.activity(
                 label, build, show_start=show_start, describe=describe
             ),
@@ -44,13 +37,11 @@ _bind(
     "run_tests",
     "Run JavaScript tests",
     lambda result: presentation.test_presentation("Run JavaScript tests", result),
-    tag="verification",
 )
 _bind(
     "repl_start",
     "Start JavaScript REPL",
     lambda result: presentation.session_presentation("Start JavaScript REPL", result),
-    tag="mutation",
 )
 _bind(
     "repl_status",
@@ -62,7 +53,6 @@ _bind(
     "repl_stop",
     "Stop JavaScript REPL",
     lambda result: presentation.session_presentation("Stop JavaScript REPL", result),
-    tag="mutation",
     show_start=False,
 )
 _bind(
@@ -71,7 +61,6 @@ _bind(
     lambda result: presentation.repl_presentation(
         "Evaluate in JavaScript REPL", result
     ),
-    tag="mutation",
     describe=presentation.code_argument("javascript"),
 )
 
