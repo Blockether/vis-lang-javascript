@@ -233,7 +233,11 @@
           settings (profile/settings-for (:cwd location) options)
           settings (assoc settings :fingerprint (update-vals (:env settings) #(if (nil? %) "unset" (subs (digest %) 0 12))))]
       (if-let [repl (live location)]
-        (if (:unavailable? repl) (runtimes/error! unavailable) (keep! repl runtime settings))
+        (if (:unavailable? repl)
+          ;; Its files are gone, so it cannot be reached: end it and start anew.
+          (do (process/shell-cancel! (:id location))
+              (start! location runtime settings))
+          (keep! repl runtime settings))
         (start! location runtime settings)))))
 
 (defn repl-status [{:keys [cwd]}]

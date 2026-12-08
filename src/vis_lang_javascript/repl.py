@@ -389,6 +389,21 @@ def status(options=None):
     return answer
 
 
+def _reachable(cwd):
+    """The live REPL for `cwd`, after ending one whose files are gone.
+
+    Such a REPL can no longer be reached, so its state is lost already, and a
+    start replaces it instead of failing.
+    """
+    try:
+        return _live(cwd)
+    except _FilesUnavailable as ex:
+        ex.shell.stop()
+        with _REPLS_LOCK:
+            _REPLS.pop(cwd, None)
+        return None
+
+
 def start(options=None):
     """Start the REPL for `cwd` on `runtime` ("auto", "node" or "bun"), or keep
     the live one.
@@ -402,7 +417,7 @@ def start(options=None):
     cwd = _project_dir(options)
     wanted_runtime = options.get("runtime") or "auto"
     with _REPLS_LOCK:
-        live = _live(cwd)
+        live = _reachable(cwd)
         if live:
             answer = _status(cwd, live)
             if wanted_runtime not in ("auto", live.runtime.name):

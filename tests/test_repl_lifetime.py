@@ -1,9 +1,11 @@
 """A managed REPL lives beyond its turn scratch."""
 
+import os
 import shutil
 import stat
 from pathlib import Path
 
+import pytest
 from vis_lang_interface import process
 
 from vis_lang_javascript import repl
@@ -58,3 +60,21 @@ def test_status_and_stop_do_not_launch_a_child(tmp_path, monkeypatch, node):
     finally:
         if "live" in locals():
             live.kill()
+
+
+def test_a_start_replaces_a_repl_whose_files_are_gone(tmp_path, node):
+    options = {"cwd": str(tmp_path)}
+    try:
+        first = repl.start(options)
+        old = repl._live(str(tmp_path))
+        repl.detach_all()
+        shutil.rmtree(old.place)
+        again = repl.start(options)
+        assert again["result"] == "started", again
+        assert again["pid"] != first["pid"]
+        # The new REPL takes the same shell id, so the old process is checked by pid.
+        with pytest.raises(ProcessLookupError):
+            os.kill(first["pid"], 0)
+        assert repl.evaluate(dict(options, code="6 * 7"))["value"] == "42"
+    finally:
+        repl.stop(options)
