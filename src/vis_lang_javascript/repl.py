@@ -88,6 +88,16 @@ class ReplError(RuntimeError):
     """The REPL cannot evaluate: it is down, busy or timed out."""
 
 
+class _FilesUnavailable(ReplError):
+    """The known shell is live, but its rendezvous cannot be opened."""
+
+    def __init__(self, shell, kind, argv, place):
+        super().__init__(
+            "The live REPL files are unavailable. Call js.repl_stop() to end it."
+        )
+        self.shell, self.kind, self.argv, self.place = shell, kind, argv, place
+
+
 class _Repl:
     """One node or bun process and the framed conversation with it."""
 
@@ -236,7 +246,14 @@ def _kept_command(line):
     requests = words[-4]
     if not requests.startswith("3<>"):
         return None
-    return kind, argv, os.path.dirname(requests[3:])
+    path = requests[3:]
+    place = os.path.dirname(path)
+    answers = os.path.join(place, "answers")
+    if not os.path.isabs(place) or path != os.path.join(place, "requests"):
+        return None
+    if words[-3:] != [f"4<>{answers}", f"<{path}", f">{answers}"]:
+        return None
+    return kind, argv, place
 
 
 def _saved(place, name):
@@ -262,17 +279,17 @@ def _kept(cwd):
     if shell.poll() is not None:
         return None
     command_info = _kept_command(line)
-    if command_info is None:
+    if command_info is None or not shell.cwd or os.path.realpath(shell.cwd) != cwd:
         raise ReplError("Cannot recognize the live REPL command. It was not stopped.")
     kind, argv, place = command_info
     if not place or not os.path.isfile(os.path.join(place, "driver.mjs")):
-        raise ReplError("Cannot find the files for the live REPL. It was not stopped.")
+        raise _FilesUnavailable(shell, kind, argv, place)
     # Attach directly. runtime.start can replace a live shell if it cannot attach.
     try:
         meeting = runtime.Rendezvous(path=place).open()
         live = runtime.Runtime(shell, meeting, argv, cwd, kept=True)
     except OSError as ex:
-        raise ReplError("Cannot attach to the live REPL. It was not stopped.") from ex
+        raise _FilesUnavailable(shell, kind, argv, place) from ex
     kept = _Repl(live, cwd, _saved(place, "env.json"), place, kind)
     saved = _saved(place, "node.json")
     kept.source = saved.get("source", "PATH" if argv[0] == "node" else "")
@@ -322,34 +339,50 @@ def _status(cwd, repl):
     return answer
 
 
-def _node_note(repl):
+def _node_note(repl, *, probe=True):
     """Say when the project now selects another Node, without replacing the live one."""
     if repl.runtime.name != "node":
         return []
     try:
-        wanted = runtimes.choose(repl.cwd, "node")
+        wanted = (
+            runtimes.choose(repl.cwd, "node")
+            if probe
+            else runtimes.select_node(repl.cwd)
+        )
     except ToolMissing as ex:
         return [f"Keeping the live REPL. {ex}"]
     actual = repl.binary
     if (actual and os.path.realpath(actual) != os.path.realpath(wanted.binary)) or (
         repl.version
+        and wanted.version
         and repl.version.removeprefix("v") != wanted.version.removeprefix("v")
     ):
         return [
-            f"Keeping the live REPL. A new REPL would use Node {wanted.version}"
-            f" from {wanted.source} ({wanted.binary})."
+            f"Keeping the live REPL. A new REPL would use Node {wanted.version}".rstrip()
+            + f" from {wanted.source} ({wanted.binary})."
         ]
     return []
 
 
 def status(options=None):
     cwd = _project_dir(options)
-    repl = _live(cwd)
+    try:
+        repl = _live(cwd)
+    except _FilesUnavailable as ex:
+        return {
+            "result": "status",
+            "cwd": cwd,
+            "status": "up",
+            "pid": ex.shell.pid,
+            "cmd": _displayed(ex.argv),
+            "runtime": ex.kind.name,
+            "notes": [str(ex)],
+        }
     # The ping also tells a kept REPL its version.
     is_busy = repl is not None and not repl.answers(ANSWER_CHECK_S)
     answer = _status(cwd, repl)
     if repl is not None:
-        answer["notes"] = _node_note(repl)
+        answer["notes"] = _node_note(repl, probe=False)
     if is_busy:
         answer["busy"] = True
         answer["message"] = BUSY
@@ -409,7 +442,7 @@ def start(options=None):
                 answer["notes"] = _node_note(live)
             return answer
         chosen = runtimes.choose(cwd, wanted_runtime)
-        meeting = runtime.Rendezvous(chosen.name).open()
+        meeting = runtime.Rendezvous(chosen.name, persistent=True).open()
         try:
             for name, text in SOURCES.items():
                 meeting.place(name, text)
@@ -493,10 +526,15 @@ def stop(options=None):
     """Stop the REPL for `cwd`. Safe when none is running."""
     cwd = _project_dir(options)
     with _REPLS_LOCK:
-        repl = _live(cwd)
+        try:
+            repl = _live(cwd)
+        except _FilesUnavailable as ex:
+            ex.shell.stop()
+            repl = ex
+        else:
+            if repl:
+                repl.kill()
         _REPLS.pop(cwd, None)
-    if repl:
-        repl.kill()
     return {
         "result": "stopped" if repl else "not-managed",
         "cwd": cwd,

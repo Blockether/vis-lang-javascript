@@ -18,6 +18,9 @@
 
 (def ^:private source-names ["driver.mjs" "core.mjs" "resolve.mjs" "cancel.cjs" "nest.cjs"])
 
+(def ^:private unavailable
+  "The live REPL files are unavailable. Call (js/repl-stop {}) to end it.")
+
 (def ^:private busy "The REPL is busy: code from an earlier eval still runs in it.")
 
 (def ^:private conversation (Object.))
@@ -59,16 +62,25 @@
     (str "exec " (process/shell-command (argv repl loader))
          " 3<>" (q "requests") " 4<>" (q "answers") " <&3 >&4")))
 
-(defn- live [{:keys [cwd id state] :as location}]
+(defn- launch-fields [location command]
+  ;; The launch line is an ownership marker even if metadata and FIFOs are gone.
+  (when-let [[_ encoded] (re-find #"^exec ('(?:[^']|'\x22'\x22')*') " (or command ""))]
+    (let [binary (str/replace (subs encoded 1 (dec (count encoded))) "'\"'\"'" "'")
+          runtime (str (fs/file-name binary))
+          repl (assoc location :runtime runtime :binary binary)]
+      (when (and (runtimes/runtimes runtime) (= (launch-line repl) command))
+        repl))))
+
+(defn- live [{:keys [cwd id state place] :as location}]
   (when-let [shell ((host/api 'shell-attach) id)]
-    (let [metadata (runtimes/read-object (fs/path state "metadata.json"))
-          fields (select-keys (update-keys metadata keyword)
-                              [:runtime :binary :source :version :env :profile :setup])
-          repl (merge location fields)]
-      (when-not (and (runtimes/runtimes (:runtime repl))
-                     (= cwd (:cwd shell)) (= (launch-line repl) (:command shell)))
-        (runtimes/error! "Cannot recognize the live REPL command. It was not stopped."))
-      repl)))
+    (if-let [owned (when (= cwd (:cwd shell)) (launch-fields location (:command shell)))]
+      (let [metadata (runtimes/read-object (fs/path state "metadata.json"))
+            fields (select-keys (update-keys metadata keyword) [:source :version :env :profile :setup])]
+        (assoc (merge owned fields)
+               :unavailable? (or (empty? metadata)
+                                 (not (every? #(fs/exists? (fs/path place %))
+                                              ["driver.mjs" "requests" "answers" "interrupt"])))))
+      (runtimes/error! "Cannot recognize the live REPL command. It was not stopped."))))
 
 (defn- exchange [{:keys [place cwd id] :as repl} payload seconds]
   (let [request-id (str (UUID/randomUUID))
@@ -221,15 +233,15 @@
           settings (profile/settings-for (:cwd location) options)
           settings (assoc settings :fingerprint (update-vals (:env settings) #(if (nil? %) "unset" (subs (digest %) 0 12))))]
       (if-let [repl (live location)]
-        (keep! repl runtime settings)
+        (if (:unavailable? repl) (runtimes/error! unavailable) (keep! repl runtime settings))
         (start! location runtime settings)))))
 
 (defn repl-status [{:keys [cwd]}]
   (locking conversation
     (let [location (location cwd)]
       (if-let [repl (live location)]
-        (session repl true "running" (concat (node-notes repl)
-                                             (when-not (:pong (ping repl 1)) ["busy" busy])))
+        ;; Pinging from Babashka needs a new Node/Bun process. Status only observes.
+        (session repl true "running" (when (:unavailable? repl) [unavailable]))
         (session location false "not running" [])))))
 
 (defn repl-stop [{:keys [cwd]}]
@@ -248,6 +260,7 @@
                                          "; call (js/repl-start {:cwd " (pr-str (abbreviate (:cwd location)))
                                          "}) first")))
           millis (if (zero? timeout-ms) 30000 timeout-ms)]
+      (when (:unavailable? repl) (runtimes/error! unavailable))
       (when-not (:pong (ping repl 1))
         (runtimes/error! (str busy " The code was not sent. Call (js/repl-stop {}) to end it.")))
       (let [started (System/nanoTime)

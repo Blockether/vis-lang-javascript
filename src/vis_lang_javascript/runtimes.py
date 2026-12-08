@@ -160,7 +160,8 @@ def _nvm_binary(home, spec):
     return max(candidates)[1] if candidates else None
 
 
-def _node(directory):
+def select_node(directory):
+    """Select an installed Node path without running the binary."""
     home = nvm_directory()
     pin = _version_file(directory)
     if pin is not None:
@@ -186,9 +187,12 @@ def _node(directory):
                 "node is not on PATH and nvm has no installed default."
                 " Run nvm install or put Node on PATH."
             )
-    return _checked_version(
-        replace(NODE, binary=os.path.abspath(binary), source=source), directory
-    )
+    version = Path(binary).parent.parent.name if source != "PATH" else ""
+    return replace(NODE, binary=os.path.abspath(binary), source=source, version=version)
+
+
+def _node(directory):
+    return _checked_version(select_node(directory), directory)
 
 
 def _checked_version(chosen, directory):
