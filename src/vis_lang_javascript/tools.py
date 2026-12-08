@@ -141,7 +141,8 @@ class JavaScriptTools:
         file selects an installed Node from nvm. require and import() resolve
         from the directory.
         A live REPL is never replaced, because its state is the work: "auto"
-        keeps it, and a live REPL on another named runtime is refused. It gets
+        keeps it, and a live REPL on another named runtime is refused. A REPL
+        whose files are gone cannot be reached, so a start replaces it. It gets
         the variables that a `before` op hook on `js.repl_start` adds with
         `hooks.env`, over those of env_file; NODE_OPTIONS and BUN_OPTIONS
         from the file are skipped. A live REPL with other variables is refused.
