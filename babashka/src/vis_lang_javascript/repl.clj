@@ -16,7 +16,7 @@
   (str "const { pathToFileURL } = await import('node:url');"
        " await import(pathToFileURL(process.env.VIS_LANG_RENDEZVOUS + '/driver.mjs').href);"))
 
-(def ^:private source-names ["driver.mjs" "core.mjs" "cancel.cjs" "nest.cjs"])
+(def ^:private source-names ["driver.mjs" "core.mjs" "resolve.mjs" "cancel.cjs" "nest.cjs"])
 
 (def ^:private busy "The REPL is busy: code from an earlier eval still runs in it.")
 

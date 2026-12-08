@@ -11,6 +11,7 @@ import domain from 'node:domain';
 import module from 'node:module';
 import { Console } from 'node:console';
 import { PassThrough } from 'node:stream';
+import { installResolver } from './resolve.mjs';
 
 const require = module.createRequire(import.meta.url);
 const cancel = require('./cancel.cjs');
@@ -90,6 +91,7 @@ function compiled(code) {
 
 // Node: one node:repl context keeps the declarations.
 function nodeEngine(signals) {
+  installResolver();
   const server = repl.start({
     input: new PassThrough(),
     output: new PassThrough(),

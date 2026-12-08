@@ -39,7 +39,7 @@ DRIVER_DIR = (
 )
 SOURCES = {
     name: (DRIVER_DIR / name).read_text(encoding="utf-8")
-    for name in ("driver.mjs", "core.mjs", "cancel.cjs", "nest.cjs")
+    for name in ("driver.mjs", "core.mjs", "resolve.mjs", "cancel.cjs", "nest.cjs")
 }
 """The runtime's own files, placed together in its rendezvous."""
 

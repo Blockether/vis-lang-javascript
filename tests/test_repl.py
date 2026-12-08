@@ -346,3 +346,118 @@ def test_no_idle_limit_keeps_the_repl(tmp_path, node):
             driver.wait(timeout=1)
     finally:
         driver.kill()
+
+
+def _write(root, files):
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+# Regression, user report (paraphrased): the REPL could not import project code
+# written for Vite, because Node wanted `./classes.ts` where the code says
+# `./classes`.
+def test_bundler_style_imports_load(project, runtime, tmp_path):
+    tools, cwd = project
+    aliases = (
+        '{\n  // Vite style\n  "compilerOptions": {"paths": {"@/*": ["./src/*"]},},\n}'
+    )
+    # Vite projects keep the aliases in a referenced config. Bun reads only the
+    # aliases of tsconfig.json itself.
+    root = '{"files": [], "references": [{"path": "./tsconfig.app.json"}]}'
+    _write(
+        tmp_path,
+        {
+            "tsconfig.json": root if runtime == "node" else aliases,
+            "tsconfig.app.json": aliases,
+            "src/a.ts": (
+                "import { b } from './b';\nimport { c } from './dir';\n"
+                "import { d } from './d.js';\nimport { e } from '@/e';\n"
+                "export const sum: number = b + c + d + e;\n"
+            ),
+            "src/b.ts": "export const b = 1;\n",
+            "src/dir/index.ts": "export const c = 10;\n",
+            "src/d.ts": "export const d = 100;\n",
+            "src/e.ts": "export const e = 1000;\n",
+        },
+    )
+    tools.repl_start(cwd=cwd)
+    answer = tools.repl_eval("(await import('./src/a.ts')).sum", cwd=cwd)
+    assert (answer.value, answer.error) == ("1111", "")
+    answer = tools.repl_eval("(await import('@/a')).sum", cwd=cwd)
+    assert (answer.value, answer.error) == ("1111", "")
+
+
+def test_a_missing_module_still_fails(project):
+    tools, cwd = project
+    tools.repl_start(cwd=cwd)
+    answer = tools.repl_eval("await import('./nowhere')", cwd=cwd)
+    assert "nowhere" in answer.error
+    assert tools.repl_eval("1 + 1", cwd=cwd).value == "2"
+
+
+# A stand-in for the project's esbuild: it names what it was asked to compile.
+FAKE_ESBUILD = (
+    "exports.transformSync = (source, o) => ({ code:"
+    " 'export default ' + JSON.stringify([o.loader, o.format, o.jsx, source.length > 0]) });\n"
+)
+
+
+def test_jsx_compiles_with_the_project_compiler(project, runtime, tmp_path):
+    if runtime != "node":
+        pytest.skip("Bun compiles and loads these itself")
+    tools, cwd = project
+    _write(
+        tmp_path,
+        {
+            "node_modules/esbuild/package.json": '{"name": "esbuild", "main": "index.js"}',
+            "node_modules/esbuild/index.js": FAKE_ESBUILD,
+            "src/View.tsx": "export default () => <b>hi</b>;\n",
+            "src/Enum.ts": "export enum E { A }\n",
+        },
+    )
+    tools.repl_start(cwd=cwd)
+    answer = tools.repl_eval("(await import('./src/View')).default", cwd=cwd)
+    assert (answer.value, answer.error) == ("[ 'tsx', 'esm', 'automatic', true ]", "")
+    major = int(tools.repl_eval("parseInt(process.versions.node)", cwd=cwd).value)
+    if major >= 26:
+        # Node 26 only strips types; an enum needs the compiler.
+        answer = tools.repl_eval("(await import('./src/Enum.ts')).default", cwd=cwd)
+        assert (answer.value, answer.error) == (
+            "[ 'ts', 'esm', 'automatic', true ]",
+            "",
+        )
+
+
+def test_jsx_without_a_compiler_says_what_to_install(project, runtime, tmp_path):
+    if runtime != "node":
+        pytest.skip("Bun compiles and loads these itself")
+    tools, cwd = project
+    _write(tmp_path, {"View.tsx": "export default () => <b>hi</b>;\n"})
+    tools.repl_start(cwd=cwd)
+    answer = tools.repl_eval("await import('./View.tsx')", cwd=cwd)
+    assert "has JSX" in answer.error
+    assert "esbuild nor typescript" in answer.error
+
+
+def test_json_styles_and_assets_import_as_a_bundler_does(project, runtime, tmp_path):
+    if runtime != "node":
+        pytest.skip("Bun compiles and loads these itself")
+    tools, cwd = project
+    _write(
+        tmp_path,
+        {
+            "data.json": '{"n": 7}',
+            "look.css": "b { color: red }",
+            "logo.svg": "<svg/>",
+            "note.txt": "hello",
+        },
+    )
+    tools.repl_start(cwd=cwd)
+    code = (
+        "[(await import('./data.json')).default.n, (await import('./look.css')).default,"
+        " (await import('./logo.svg')).default.endsWith('logo.svg'),"
+        " (await import('./note.txt?raw')).default]"
+    )
+    answer = tools.repl_eval(code, cwd=cwd)
+    assert (answer.value, answer.error) == ("[ 7, '', true, 'hello' ]", "")
