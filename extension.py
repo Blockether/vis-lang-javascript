@@ -4,6 +4,8 @@ import os
 import shutil
 from pathlib import Path
 
+from functools import wraps
+
 from blockether import vis
 from vis_lang_interface import presentation
 
@@ -11,6 +13,19 @@ from vis_lang_javascript.runtimes import nvm_directory
 from vis_lang_javascript.tools import JavaScriptTools
 
 extension = vis.Extension()
+
+
+class _Handlers(JavaScriptTools):
+    """Bindings for the extension worker."""
+
+
+def _async_method(fn):
+    """Wrap the worker entry point, not the library API."""
+    @wraps(fn)
+    async def handler(*args, **kwargs):
+        return fn(*args, **kwargs)
+
+    return handler
 
 
 def _bind(
@@ -23,13 +38,13 @@ def _bind(
 ):
     """Attach one Activity presentation to a method of JavaScriptTools."""
     setattr(
-        JavaScriptTools,
+        _Handlers,
         name,
         extension.method(
             activity=presentation.activity(
                 label, build, show_start=show_start, describe=describe
             ),
-        )(getattr(JavaScriptTools, name)),
+        )(_async_method(getattr(JavaScriptTools, name))),
     )
 
 
@@ -88,7 +103,7 @@ for home, label in (
         extension.grant(home, reason=f"Run {label} for REPLs and tests.")
 
 extension.expose(
-    JavaScriptTools(workspace_root=vis.context.workspace_root),
+    _Handlers(workspace_root=vis.context.workspace_root),
     name="js",
 )
 extension.prompt = PROMPT

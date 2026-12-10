@@ -17,6 +17,6 @@
          (json/generate-string
           (mapv (fn [{:keys [id options args]}]
                   (let [tool (ns-resolve 'vis-lang-javascript.extension (symbol (str "js--" (str/replace id "_" "-"))))
-                        result (apply tool (concat args [(assoc (swap-keys "_" "-" options) :cwd cwd)]))]
+                        result @(apply tool (concat args [(assoc (swap-keys "_" "-" options) :cwd cwd)]))]
                     (swap-keys "-" "_" result)))
                 steps)))))))
