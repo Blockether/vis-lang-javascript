@@ -5,9 +5,11 @@
   "description": "JavaScript and TypeScript tools on Node.js and Bun: test runs and a managed REPL.",
   "category": "tools",
   "alias": "js",
-  "env": [
-    "NVM_DIR"
-  ],
+  "permissions": {
+    "env": [
+      "NVM_DIR"
+    ]
+  },
   "tools": [],
   "implementations": {
     "babashka": "babashka/extension.bb#vis-lang-javascript.extension",
