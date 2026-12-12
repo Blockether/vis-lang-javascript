@@ -1,0 +1,12 @@
+[package]
+name = "vis-lang-javascript"
+version = "0.5.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde_json = "1"
+roxmltree = "0.21"
+tokio = { version = "1", features = ["time", "sync", "macros", "rt"] }
+vis-extension = { git = "https://github.com/Blockether/vis", rev = "402db5b8096627a136d7ede6e75143270a47cf74", default-features = false }
+vis-lang = { git = "https://github.com/Blockether/vis", rev = "402db5b8096627a136d7ede6e75143270a47cf74" }
