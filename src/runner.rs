@@ -153,7 +153,11 @@ fn declared(root: &Path) -> Option<&'static str> {
 /// The project's own `node_modules/.bin/<name>`, the nearest one upwards.
 fn binary(root: &Path, name: &str) -> Result<String> {
     for directory in root.ancestors() {
-        for candidate in [name.to_owned(), format!("{name}.cmd")] {
+        let mut candidates = [name.to_owned(), format!("{name}.cmd")];
+        if cfg!(windows) {
+            candidates.reverse();
+        }
+        for candidate in candidates {
             let found = directory.join("node_modules").join(".bin").join(&candidate);
             if found.exists() {
                 return Ok(found.to_string_lossy().into_owned());
@@ -211,7 +215,7 @@ fn bun_argv(options: &Options, report: &Path) -> Vec<String> {
     }
     // bun test reads a bare word as a filter on file names, not a path.
     argv.extend(options.paths.iter().map(|path| {
-        if Path::new(path).is_absolute() || path.starts_with('.') {
+        if Path::new(path).has_root() || path.starts_with('.') {
             path.clone()
         } else {
             format!("./{path}")
@@ -291,7 +295,7 @@ fn relative(path: &str, root: &Path) -> String {
         return String::new();
     }
     let path = Path::new(path);
-    if !path.is_absolute() {
+    if !path.has_root() {
         // A runner's own relative path is already spelled from the project root.
         return path.to_string_lossy().into_owned();
     }
@@ -386,6 +390,10 @@ fn line_in(text: &str, path: &str) -> u32 {
 
 /// The file and line of the first stack frame outside `node_modules`.
 fn stack_location(text: &str) -> (String, u32) {
+    #[cfg(windows)]
+    let normalized = text.replace('\\', "/");
+    #[cfg(windows)]
+    let text = normalized.as_str();
     let mut from = 0;
     while from < text.len() {
         let Some(offset) = text[from..].find(['f', '/']) else {
@@ -394,14 +402,28 @@ fn stack_location(text: &str) -> (String, u32) {
         let at = from + offset;
         let rest = &text[at..];
         let frame = rest.strip_prefix("file://").unwrap_or(rest);
-        if frame.starts_with('/')
+        let drive = |s: &str| {
+            s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && s.get(1..3) == Some(":/")
+        };
+        let frame = if let Some(path) = frame.strip_prefix('/').filter(|p| drive(p)) {
+            path
+        } else if let Some(path) = at
+            .checked_sub(2)
+            .and_then(|pos| text.get(pos..))
+            .filter(|p| drive(p))
+        {
+            path
+        } else {
+            frame
+        };
+        if (frame.starts_with('/') || drive(frame))
             && let Some((path, line, width)) = frame_at(frame)
         {
             if !path.contains("/node_modules/") {
                 return (path, line);
             }
             // The frame is read whole, so a path inside it is no other frame.
-            from = at + rest.len() - frame.len() + width;
+            from = text.len() - frame.len() + width;
             continue;
         }
         from = at + 1;
@@ -411,9 +433,10 @@ fn stack_location(text: &str) -> (String, u32) {
 
 /// A `/<path>:<line>:<column>` frame at the head of `text`, with its length.
 fn frame_at(text: &str) -> Option<(String, u32, usize)> {
-    let end = text
+    let start = if text.get(1..3) == Some(":/") { 2 } else { 0 };
+    let end = text[start..]
         .find([' ', '\t', '\n', '\r', ':', '(', ')', '\'', '"'])
-        .unwrap_or(text.len());
+        .map_or(text.len(), |i| i + start);
     let path = &text[..end];
     if path.len() < 2 {
         return None;
@@ -1209,7 +1232,17 @@ Error [ERR_TEST_FAILURE]: 2 == 3
         std::fs::create_dir_all(&installed).expect("a bin directory");
         std::fs::write(installed.join("jest"), "").expect("a runner");
         let found = binary(project.path(), "jest").expect("the project's own jest");
-        assert!(found.ends_with("node_modules/.bin/jest"));
+        assert!(Path::new(&found).ends_with("node_modules/.bin/jest"));
+    }
+
+    #[test]
+    fn stack_frames_keep_drive_letters() {
+        for frame in [
+            "file:///C:/project/src/a.ts:13:2",
+            "C:/project/src/a.ts:13:2",
+        ] {
+            assert_eq!(stack_location(frame), ("C:/project/src/a.ts".into(), 13));
+        }
     }
 
     #[test]

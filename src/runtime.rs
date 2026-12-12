@@ -945,6 +945,7 @@ mod tests {
             profile(tree.path(), &serde_json::json!({"nest": "auto"})).expect_err("a refusal"),
         );
         assert!(refused.contains("No built Nest entry in"), "{refused}");
+        let refused = refused.replace('\\', "/");
         assert!(refused.contains("dist/main.js"), "{refused}");
         assert!(refused.contains("dist/src/main.js"), "{refused}");
         assert!(refused.contains("nest build"), "{refused}");
@@ -1015,8 +1016,8 @@ mod tests {
         let wanted = installed(&home, "v24.11.0");
         installed(&home, "v26.1.0");
         tree.file("home/alias/lts-iron", "24.11.0\n");
-        tree.file("home/alias/lts/*", "lts-iron\n");
-        tree.file(".nvmrc", "lts/*\n");
+        tree.file("home/alias/lts/iron", "lts-iron\n");
+        tree.file(".nvmrc", "lts/iron\n");
         let (binary, source) = pinned(tree.path(), &home, "").expect("a Node");
         assert_eq!(binary, wanted.join("bin").join(node_name()));
         assert_eq!(source, ".nvmrc");
