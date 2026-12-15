@@ -1,3 +1,4 @@
+mod check;
 mod repl;
 mod runner;
 mod runtime;
@@ -19,20 +20,41 @@ impl Tool for Method {
                 .await?
                 .ok_or_else(|| fault("Missing session root"))?;
             let cwd = text(&args, "cwd");
-            if self.0 == "run_tests" {
+            if matches!(self.0, "check" | "run_tests") {
                 let first = args["paths"]
                     .as_str()
                     .or_else(|| args["paths"].get(0)?.as_str())
                     .unwrap_or_default();
-                let root = vis_lang::project_root(
-                    &base.join(if cwd.is_empty() { first } else { cwd }),
-                    &["package.json", ".git"],
-                );
+                let start = base.join(if cwd.is_empty() { first } else { cwd });
+                let start = start.canonicalize().unwrap_or(start);
+                let here = if start.is_file() {
+                    start.parent().unwrap_or(&start)
+                } else {
+                    &start
+                };
+                let root = if self.0 == "check" {
+                    check::scope(here)
+                        .find(|path| check::recognized(path))
+                        .unwrap_or(here)
+                        .to_owned()
+                } else {
+                    vis_lang::project_root(&start, &["package.json", ".git"])
+                };
+                if self.0 == "check" {
+                    return encode_result(check::run(cx, &root, &args).await?)
+                        .map(vis_lang::present);
+                }
                 let selected = runtime::select(&root, text(&args, "runtime"))?;
-                return encode_result(runner::run(cx, &root, &args, selected).await?);
+                return encode_result(runner::run(cx, &root, &args, selected).await?)
+                    .map(vis_lang::present);
             }
             let root = base.join(cwd).canonicalize()?;
-            repl::call(cx, self.0, &root, &args).await
+            if self.0 == "repl_eval" && args["code"].is_string() {
+                repl::warm(cx, &root).await;
+            }
+            repl::call(cx, self.0, &root, &args)
+                .await
+                .map(vis_lang::present)
         })
     }
 }
@@ -44,6 +66,7 @@ fn fault(message: impl Into<String>) -> Error {
 }
 fn main() -> Result<()> {
     let worker = [
+        "check",
         "run_tests",
         "repl_start",
         "repl_status",

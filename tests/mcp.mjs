@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, writeFileSync, rmSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 assert.ok(process.env.VIS_HOME, 'Set VIS_HOME to a test installation');
 const cwd=mkdtempSync(join(tmpdir(),'js worker '));
-writeFileSync(join(cwd,'package.json'),'{}');
+mkdirSync(join(cwd,'unrecognized','.git'),{recursive:true});
 const child=spawn('vis-agent',['mcp','serve','--db',resolve(process.env.VIS_HOME,'probe.db')],{cwd,stdio:['pipe','pipe','inherit']});
 const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
 const send=v=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',...v})+'\n');
@@ -25,34 +25,70 @@ try{
  await call('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'js-worker-test',version:'1'}});
  send({method:'notifications/initialized'});
  assert.ok((await call('tools/list')).tools.some(t=>t.name==='py3'));
+ await run(`assert (await js.repl_status(cwd='unrecognized'))['state']=='stopped'
+report=await js.check(cwd='unrecognized')
+assert not report['is_clean']
+assert any(d['message']=='No project checks ran' for d in report['diagnostics']),report
+assert isinstance(report['text'],str) and report['text'].strip(),report
+assert (await js.repl_status(cwd='unrecognized'))['state']=='stopped'`);
+ if(process.platform!=='win32'){
+ const project=join(cwd,'checks');
+ const tools=join(project,'node_modules','.bin');
+ mkdirSync(tools,{recursive:true});
+ writeFileSync(join(project,'package.json'),'{}');
+ writeFileSync(join(project,'tsconfig.json'),'{}');
+ writeFileSync(join(tools,'eslint'),`#!/usr/bin/env node
+if (process.argv.slice(2).join(' ') !== '--format json .') process.exit(2);
+console.log(JSON.stringify([{filePath:process.cwd()+'/a.js',messages:[{severity:1,line:1,column:2,ruleId:'no-unused-vars',message:'unused'}]}]));
+`,{mode:0o755});
+ writeFileSync(join(tools,'tsc'),`#!/usr/bin/env node
+if (!process.argv.includes('--noEmit') || !process.argv.includes('--tsBuildInfoFile')) process.exit(1);
+console.log('b.ts(3,4): error TS2322: type mismatch');
+console.log('Files: 1');
+process.exitCode=2;
+`,{mode:0o755});
+ await run(`report=await js.check(cwd='checks')
+assert report['files']==1 and report['errors']==1 and report['warnings']==1,report
+assert {d['rule'] for d in report['diagnostics']}=={'check/coverage','no-unused-vars','TS2322'},report
+assert isinstance(report['text'],str) and report['text'].strip(),report
+print(report['text'])`);
+ await run(`assert (await js.repl_stop(cwd='checks'))['state']=='stopped'`);
+ }
  for(const runtime of process.argv.slice(2)){
  assert.ok(['node','bun'].includes(runtime));
+ const project = join(cwd,runtime);
+ mkdirSync(project);
+ writeFileSync(join(project,'package.json'),JSON.stringify(runtime==='bun' ? {packageManager:'bun@1.4.5'} : {}));
  const sample = runtime==='bun' ? `require('bun:test').test` : `require('node:test')`;
- const fixture = n=>writeFileSync(join(cwd,'one.test.js'),`${sample}('two',()=>require('node:assert').equal(1+1,${n}));`);
+ const fixture = n=>writeFileSync(join(project,'one.test.js'),`${sample}('two',()=>require('node:assert').equal(1+1,${n}));`);
  fixture(2);
- await run(`report=await js.run_tests(runtime='${runtime}')
+ await run(`report=await js.run_tests(cwd='${runtime}',runtime='${runtime}')
 assert report['is_passed'] and report['passed']==1,report
+assert isinstance(report['text'],str) and report['text'].strip(),report
 print('${runtime} test ms',report['duration_ms'])`);
  fixture(3);
- await run(`report=await js.run_tests(runtime='${runtime}')
+ await run(`report=await js.run_tests(cwd='${runtime}',runtime='${runtime}')
 assert not report['is_passed'] and report['failed']==1 and report['failures'],report
 print(report['failures'][0]['test'])`);
- await run(`assert (await js.repl_start(runtime='${runtime}'))['is_running']
-await js.repl_eval(code='const kept: number=40')
+ await run(`assert (await js.repl_status(cwd='${runtime}'))['state'] in ('warming','ready')
+await js.repl_eval(cwd='${runtime}',code='const kept: number=40')
+assert (await js.repl_start(cwd='${runtime}',runtime='${runtime}'))['state']=='ready'
 print('started ${runtime}')`);
  await run(`import time,statistics
-assert (await js.repl_start())['is_running']
+assert (await js.repl_start(cwd='${runtime}'))['state']=='ready'
 times=[]
 for i in range(20):
  start=time.monotonic()
- result=await js.repl_eval(code='kept+2')
+ result=await js.repl_eval(cwd='${runtime}',code='kept+2')
  times.append((time.monotonic()-start)*1000)
  assert result['value']=='42',result
+ assert '42' in result['text'],result
 print('median ms',statistics.median(times))
-assert (await js.repl_eval(code='await new Promise(()=>{})',timeout_ms=250))['error']
-assert (await js.repl_eval(code='kept'))['value']=='40'
-assert (await js.repl_eval(code='while(true){}',timeout_ms=250))['error']
-assert (await js.repl_eval(code='kept'))['value']=='40'
-assert not (await js.repl_stop())['is_running']`);
+assert (await js.repl_eval(cwd='${runtime}',code='await new Promise(()=>{})',timeout_ms=250))['error']
+assert (await js.repl_eval(cwd='${runtime}',code='kept'))['value']=='40'
+assert (await js.repl_eval(cwd='${runtime}',code='while(true){}',timeout_ms=250))['error']
+assert (await js.repl_eval(cwd='${runtime}',code='kept'))['value']=='40'
+assert (await js.repl_stop(cwd='${runtime}'))['state']=='stopped'
+assert (await js.repl_status(cwd='${runtime}'))['state']=='stopped'`);
  }
 }finally{clearTimeout(timer);child.stdin.end();rmSync(cwd,{recursive:true,force:true})}

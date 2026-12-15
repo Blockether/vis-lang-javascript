@@ -1,6 +1,6 @@
 # vis-lang-javascript
 
-A native Rust extension for JavaScript and TypeScript projects. It uses the project’s own test runner and keeps one Node or Bun REPL per project in the session.
+A native Rust extension for JavaScript and TypeScript projects. It uses the project’s own check and test tools and keeps one Node or Bun REPL per project in the session.
 
 ## Install
 
@@ -14,12 +14,24 @@ Review the package and reload extensions. Use `runtime="node"` or `runtime="bun"
 
 ## Tools
 
+```python
+checks = await js.check()
+print(checks["text"])
+print(checks["is_clean"])
+```
+
+- `js.check()` runs project-local ESLint and `tsc` without fixing files or emitting code. Its diagnostics say which checks ran or were skipped. It does not install dependencies.
+
 - `js.run_tests()` runs Vitest or Jest if declared, otherwise `node --test` or `bun test`. Use `paths` and `keyword` to select tests. Read `is_passed`, `failures` and `output` on the result.
 - `js.repl_start()` starts a REPL. A second start keeps the running process. Use `cwd` to choose the project and `env_file` to load project variables.
 - `js.repl_eval(code="const n: number = 40")` defines a value. `js.repl_eval(code="n + 2")` returns `42`. Output and errors are separate fields.
-- `js.repl_status()` checks the process without starting one. `js.repl_stop()` stops it.
+- `js.repl_status()` reports `warming`, `ready`, `busy` or `stopped` without starting a process. `js.repl_stop()` stops it.
+
+The first `check`, `run_tests` or `repl_eval` call in a recognized project starts the plain REPL if one is not already running. Tests and checks do not wait for the REPL to finish warming. Set up a custom REPL with `repl_start` before making other JavaScript tool calls.
 
 For Nest, build the app and pass `nest="auto"` or a path to its built entry to `repl_start`. Lifecycle hooks wait for `await app.init()` unless you pass `init=true`.
+
+Use `print(result["text"])` for a summary. Read structured fields such as `result["diagnostics"]` separately.
 
 ## Development
 

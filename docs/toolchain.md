@@ -20,6 +20,21 @@ if `NVM_DIR` is not set. If a file requests a version that is not installed, the
 nvm `default` alias. Node must be 22.18 or newer. The selected Node bin directory is first on
 `PATH` for Node REPLs, Node tests, Jest, and Vitest.
 
+## Project checks
+
+`js.check(cwd="", timeout_s=120)` runs the project-local `eslint --format json .` and
+`tsc --noEmit` when present. Both use project-selected Node, even in a Bun project.
+The tools must be installed in `node_modules/.bin` in the project or a parent up to
+its repository root. No global binaries are used and nothing is installed.
+
+TypeScript uses the nearest `tsconfig.json` or `jsconfig.json`. It checks that
+config's files, not a solution build of referenced projects. Incremental metadata
+goes into session scratch. The `files` count is from ESLint only.
+
+Coverage diagnostics say which checks ran and why one was skipped. A skipped tool
+that the project configures or declares counts as a warning, and no tools running
+never counts as clean. `timeout_s` applies to each check separately.
+
 ## Test runs
 
 `js.run_tests` uses the runner that the project declares in `package.json`:
@@ -49,6 +64,15 @@ REPL is never replaced, because its state is your work. With `runtime="auto"` a 
 runtime. A start on another named runtime is refused. The status shows the live Node version and
 its source. If the project now selects a different Node, the status tells you and keeps the live
 REPL. Stop it with `js.repl_stop` before you start a REPL on the new version.
+
+The first call to `check`, `run_tests` or `repl_eval` for a directory with a project marker
+(such as `package.json`, `tsconfig.json` or `bun.lock`) starts a plain REPL. Checks and
+tests do not wait for the REPL to become ready; the first evaluation does. Importing
+the extension, asking for status or stopping does not start a process. Auto-start
+tries once per project, never loads Nest or dotenv, and never replaces an existing
+REPL. Use `repl_start` first if you need custom settings.
+
+`(await js.repl_status())["state"]` is `warming`, `ready`, `busy` or `stopped`.
 
 ### Environment
 
@@ -92,8 +116,7 @@ timeout the code is interrupted, and the REPL state stays:
 - A promise that makes no I/O call is abandoned after 2 seconds, so that the REPL answers again.
   It can still run, but its next I/O call fails.
 
-A long loop without I/O can call `checkpoint()` to stop there. Evaluating without a live REPL
-raises `ReplError`, and so does code that does not stop.
+A long loop without I/O can call `checkpoint()` to stop there. Evaluating without a live REPL or an eligible auto-start reports an error, and so does code that does not stop.
 
 ## NestJS
 

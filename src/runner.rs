@@ -38,7 +38,8 @@ const TIMEOUT_S: u64 = 900;
 pub async fn run(cx: &CallContext, root: &Path, args: &Value, runtime: &str) -> Result<TestResult> {
     let options = Options::parse(args)?;
     let name = plan(root, &options, runtime)?;
-    let scratch = Scratch::new(cx).await?;
+    crate::repl::warm(cx, root).await;
+    let scratch = Scratch::new(cx, "tests").await?;
     let junit = matches!(name, "node" | "bun");
     let report = scratch
         .path()
@@ -775,27 +776,30 @@ fn whole(value: u64) -> u32 {
 }
 
 /// A private directory for the report of one run, removed when the run ends.
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(PathBuf);
 
 impl Scratch {
-    async fn new(cx: &CallContext) -> Result<Self> {
+    pub(crate) async fn new(cx: &CallContext, purpose: &str) -> Result<Self> {
         let base = cx.temp_dir().await?.join("vis-lang-javascript");
         std::fs::create_dir_all(&base)?;
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
         for attempt in 0..16_u32 {
-            let path = base.join(format!("tests-{}-{nanos}-{attempt}", std::process::id()));
+            let path = base.join(format!(
+                "{purpose}-{}-{nanos}-{attempt}",
+                std::process::id()
+            ));
             match std::fs::create_dir(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error.into()),
             }
         }
-        Err(fault("no free directory for the test report"))
+        Err(fault("no free directory for tool output"))
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }

@@ -1,8 +1,8 @@
 //! One live shell per project in the session worker. Never hold a call across tools.
-use crate::{fault, runtime, text};
+use crate::{check, fault, runtime, text};
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
@@ -22,6 +22,8 @@ struct Live {
     profile: Value,
     variables: BTreeMap<String, String>,
     ready: Value,
+    started: Instant,
+    selected: &'static str,
     shell: Option<ShellHandle>,
     seq: u64,
     outstanding: Option<PathBuf>,
@@ -31,7 +33,27 @@ impl Drop for Live {
         let _ = fs::remove_dir_all(&self.dir);
     }
 }
-type Slot = Rc<Mutex<Option<Live>>>;
+#[derive(Default)]
+struct Project {
+    live: Mutex<Option<Live>>,
+    warming: Cell<bool>,
+    attempted: Cell<bool>,
+}
+type Slot = Rc<Project>;
+
+struct Warming<'a>(&'a Cell<bool>);
+impl<'a> Warming<'a> {
+    fn new(flag: &'a Cell<bool>) -> Self {
+        flag.set(true);
+        Self(flag)
+    }
+}
+impl Drop for Warming<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 thread_local! {static PROJECTS:RefCell<HashMap<PathBuf,Slot>>=RefCell::new(HashMap::new());}
 
 // Return the shell to its owner even when the caller cancels an evaluation.
@@ -54,10 +76,52 @@ impl<'a, 'b> Bound<'a, 'b> {
     }
 }
 
+fn slot(root: &Path) -> Slot {
+    PROJECTS.with(|m| m.borrow_mut().entry(root.into()).or_default().clone())
+}
+
+/// Start the plain REPL at most once on an actual JavaScript tool call.
+/// Importing the extension, querying status and stopping are not triggers.
+pub async fn warm(cx: &CallContext, root: &Path) {
+    if !check::recognized(root) {
+        return;
+    }
+    let project = slot(root);
+    if let Ok(mut active) = project.live.try_lock()
+        && active.is_none()
+        && !project.attempted.replace(true)
+    {
+        let _warming = Warming::new(&project.warming);
+        if let Ok(mut vars) = cx
+            .host_call::<BTreeMap<String, String>>("hook-env", ())
+            .await
+            && let Ok(selected) = runtime::select(root, "")
+        {
+            vars.retain(|name, _| matches!(name.as_str(), "TMPDIR" | "VIS_SESSION_TMPDIR"));
+            if let Ok(live) = launch(cx, root, selected, vars, Value::Null).await {
+                *active = Some(live);
+            }
+        }
+    }
+}
+
 pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Result<Value> {
-    let slot = PROJECTS.with(|m| m.borrow_mut().entry(root.into()).or_default().clone());
-    let mut active = slot.try_lock().map_err(|_| Error::Busy)?;
+    let project = slot(root);
+    let id = root.to_string_lossy().into_owned();
+    let mut active = match project.live.try_lock() {
+        Ok(active) => active,
+        Err(_) if op == "repl_status" => {
+            let state = if project.warming.get() {
+                "warming"
+            } else {
+                "busy"
+            };
+            return session(id, state, vec![], state.into());
+        }
+        Err(_) => return Err(Error::Busy),
+    };
     if let Some(live) = active.as_mut()
+        && !live.ready.is_null()
         && (op != "repl_eval" || !live.dir.join("live").exists())
     {
         let stopped = Bound::new(&mut live.shell, cx)
@@ -68,7 +132,6 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
             *active = None;
         }
     }
-    let id = root.to_string_lossy().into_owned();
     match op {
         "repl_start" => {
             let requested = text(args, "runtime");
@@ -82,8 +145,9 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
                 cx.host_call::<BTreeMap<String, String>>("hook-env", ())
                     .await?,
             );
+            project.attempted.set(true);
             if let Some(live) = active.as_ref() {
-                if (!matches!(requested, "" | "auto") && live.ready["runtime"] != selected)
+                if (!matches!(requested, "" | "auto") && live.selected != selected)
                     || live.variables != vars
                     || live.profile != profile
                 {
@@ -92,16 +156,20 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
                     ));
                 }
             } else {
-                *active = Some(start(cx, root, selected, vars, profile).await?);
+                let _warming = Warming::new(&project.warming);
+                *active = Some(launch(cx, root, selected, vars, profile).await?);
             }
+            finish_start(cx, &project, &mut active).await?;
         }
         "repl_stop" => {
+            project.attempted.set(true);
             if let Some(live) = active.as_mut() {
                 Bound::new(&mut live.shell, cx).shell()?.cancel().await?;
             }
             *active = None;
         }
         "repl_eval" => {
+            finish_start(cx, &project, &mut active).await?;
             return eval(
                 cx,
                 active
@@ -112,7 +180,25 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
             )
             .await;
         }
-        "repl_status" => (),
+        "repl_status" => {
+            if let Some(live) = active.as_ref()
+                && live.ready.is_null()
+            {
+                if !live.dir.join("live").exists()
+                    && !live.dir.join("failed").exists()
+                    && live.started.elapsed() < start_limit(live)
+                    && !Bound::new(&mut active.as_mut().ok_or(Error::Closed)?.shell, cx)
+                        .shell()?
+                        .wait(Some(Duration::ZERO))
+                        .await?
+                {
+                    let live = active.as_ref().ok_or(Error::Closed)?;
+                    return session(id, "warming", live.command.clone(), "warming".into());
+                }
+                // A failed automatic launch should appear stopped, not break status.
+                let _ = finish_start(cx, &project, &mut active).await;
+            }
+        }
         _ => return Err(Error::BadArguments),
     }
     let (command, detail) = active
@@ -135,11 +221,21 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
             (l.command.clone(), detail)
         })
         .unwrap_or_else(|| (vec![], "stopped".into()));
+    let state = match active.as_ref() {
+        None => "stopped",
+        Some(live) if live.outstanding.as_ref().is_some_and(|path| !path.exists()) => "busy",
+        Some(_) => "ready",
+    };
+    session(id, state, command, detail)
+}
+
+fn session(id: String, state: &str, command: Vec<String>, detail: String) -> Result<Value> {
     encode_result(ReplSession {
         language: "javascript".into(),
         directory: id.clone(),
         id,
-        is_running: active.is_some(),
+        is_running: state != "stopped",
+        state: state.into(),
         command,
         detail,
     })
@@ -171,10 +267,10 @@ async fn answer(cx: &CallContext, path: &Path, limit: Duration) -> Result<Option
     }
 }
 
-async fn start(
+async fn launch(
     cx: &CallContext,
     root: &Path,
-    selected: &str,
+    selected: &'static str,
     variables: BTreeMap<String, String>,
     profile: Value,
 ) -> Result<Live> {
@@ -202,6 +298,8 @@ async fn start(
         variables,
         profile,
         ready: Value::Null,
+        started: Instant::now(),
+        selected,
         shell: None,
         seq: 0,
         outstanding: None,
@@ -218,15 +316,36 @@ async fn start(
         .args(live.command.clone())
         .cwd(root.to_string_lossy())
         .stdin_open(true)
+        .env_remove("NODE_OPTIONS")
+        .env_remove("BUN_OPTIONS")
         .wait(Some(Duration::ZERO));
     for (key, value) in &live.variables {
         shell = shell.env(key, value);
     }
-    let mut task = shell
+    let task = shell
         .env("VIS_LANG_RENDEZVOUS", live.dir.to_string_lossy())
         .await?;
-    let start = Instant::now();
-    let limit = Duration::from_secs(if live.profile.is_null() { 20 } else { 120 });
+    live.shell = Some(task.detach());
+    Ok(live)
+}
+
+fn start_limit(live: &Live) -> Duration {
+    Duration::from_secs(if live.profile.is_null() { 20 } else { 120 })
+}
+
+async fn finish_start(
+    cx: &CallContext,
+    project: &Project,
+    active: &mut Option<Live>,
+) -> Result<()> {
+    let Some(live) = active.as_mut().filter(|live| live.ready.is_null()) else {
+        return Ok(());
+    };
+    let _warming = Warming::new(&project.warming);
+    let limit = start_limit(live);
+    let selected = live.selected;
+    let mut bound = Bound::new(&mut live.shell, cx);
+    let task = bound.shell()?;
     let result = async {
         loop {
             cx.check_cancelled()?;
@@ -261,7 +380,7 @@ async fn start(
                 }
                 return Ok(ready);
             }
-            if start.elapsed() > limit {
+            if live.started.elapsed() >= limit {
                 return Err(fault("REPL startup timed out"));
             }
             if task.wait(Some(Duration::from_millis(100))).await? {
@@ -277,11 +396,14 @@ async fn start(
     match result {
         Ok(ready) => {
             live.ready = ready;
-            live.shell = Some(task.detach());
-            Ok(live)
+            Ok(())
         }
         Err(e) => {
-            let _ = task.cancel().await;
+            let stopped = task.cancel().await.is_ok();
+            drop(bound);
+            if stopped && !matches!(e, Error::Cancelled) {
+                *active = None;
+            }
             Err(e)
         }
     }
@@ -365,4 +487,25 @@ async fn eval(cx: &CallContext, live: &mut Live, args: &Value, id: String) -> Re
         code: code.trim_end().into(),
         repairs: vec![],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sessions_keep_their_state_in_the_printable_result() {
+        for state in ["warming", "ready", "busy", "stopped"] {
+            let raw = session("project".into(), state, Vec::new(), state.into()).unwrap();
+            assert_eq!(raw["state"], state);
+            assert_eq!(raw["is_running"], state != "stopped");
+            let printed = vis_lang::present(raw);
+            assert_eq!(printed["state"], state);
+            assert!(
+                printed["text"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty())
+            );
+        }
+    }
 }
