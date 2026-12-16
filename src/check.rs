@@ -1,4 +1,4 @@
-//! Read-only checks with the project's installed ESLint and TypeScript.
+//! Read-only checks with the project's installed ESLint, Biome and TypeScript.
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -9,6 +9,8 @@ use vis_extension::{CallContext, Result};
 use vis_lang::{Diagnostic, Level, LintResult, ToolRun};
 
 use crate::{fault, runner::Scratch, runtime};
+
+pub(crate) const BIOME_CONFIGS: &[&str] = &["biome.json", "biome.jsonc"];
 
 pub(crate) const MARKERS: &[&str] = &[
     "package.json",
@@ -42,10 +44,13 @@ pub(crate) fn scope(start: &Path) -> impl Iterator<Item = &Path> {
 }
 
 pub(crate) fn recognized(path: &Path) -> bool {
-    MARKERS.iter().any(|marker| path.join(marker).is_file())
+    MARKERS
+        .iter()
+        .chain(BIOME_CONFIGS)
+        .any(|marker| path.join(marker).is_file())
 }
 
-fn binary(root: &Path, name: &str) -> Option<String> {
+pub(crate) fn binary(root: &Path, name: &str) -> Option<String> {
     let name = if cfg!(windows) {
         format!("{name}.cmd")
     } else {
@@ -100,14 +105,15 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
     };
     crate::repl::warm(cx, root).await;
     let eslint = binary(root, "eslint");
+    let biome = binary(root, "biome");
     let config = ts_config(root);
     let tsc = config.as_ref().and_then(|_| binary(root, "tsc"));
     let mut diagnostics = Vec::new();
     let mut commands = Vec::new();
     let mut files = 0;
     let mut ran = false;
-    let launch = if eslint.is_some() || tsc.is_some() {
-        // Both CLIs run under Node, even in a Bun project.
+    let launch = if eslint.is_some() || biome.is_some() || tsc.is_some() {
+        // Use the project Node for npm shims, even in a Bun project.
         Some(runtime::launch(cx, root, "node").await?)
     } else {
         None
@@ -135,6 +141,36 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
         diagnostics.push(coverage(
             level,
             "ESLint: skipped; no project-local executable",
+        ));
+    }
+    if let (Some(biome), Some(launch)) = (biome, &launch) {
+        let argv = vec![biome, "lint".into(), "--reporter=json".into(), ".".into()];
+        let output = invoke(cx, root, launch, argv, timeout).await?;
+        let (count, findings) = biome_findings(root, &output);
+        files = files.max(count);
+        diagnostics.extend(findings);
+        diagnostics.push(coverage(
+            if count == 0 {
+                Level::Warning
+            } else {
+                Level::Info
+            },
+            format!("Biome: reported {count} files in the project directory"),
+        ));
+        commands.push(output.command);
+        ran = true;
+    } else {
+        let expected = scope(root).any(|dir| {
+            BIOME_CONFIGS.iter().any(|name| dir.join(name).is_file())
+                || declares(&runtime::json(dir.join("package.json")), "@biomejs/biome")
+        });
+        diagnostics.push(coverage(
+            if expected {
+                Level::Warning
+            } else {
+                Level::Info
+            },
+            "Biome: skipped; no project-local executable",
         ));
     }
     match (config, tsc, launch) {
@@ -287,6 +323,52 @@ fn lint_findings(root: &Path, run: &ToolRun) -> (u32, Vec<Diagnostic>) {
     (u32::try_from(report.len()).unwrap_or(u32::MAX), diagnostics)
 }
 
+fn biome_findings(root: &Path, run: &ToolRun) -> (u32, Vec<Diagnostic>) {
+    let report = serde_json::from_str::<Value>(&run.out).unwrap_or_default();
+    let (Some(rows), Some(summary)) = (
+        report["diagnostics"].as_array(),
+        report["summary"].as_object(),
+    ) else {
+        return (0, vec![failed("biome", run)]);
+    };
+    let files = summary
+        .get("unchanged")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    let mut diagnostics: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let location = &row["location"];
+            let path = location["path"]["file"].as_str().unwrap_or_default();
+            let (line, column) = biome_position(location).unwrap_or_default();
+            Diagnostic {
+                path: relative(root, Path::new(path)),
+                line,
+                column,
+                level: match row["severity"].as_str() {
+                    Some("information" | "hint") => Level::Info,
+                    Some("warning") => Level::Warning,
+                    _ => Level::Error,
+                },
+                message: row["description"].as_str().unwrap_or_default().into(),
+                rule: row["category"].as_str().unwrap_or("biome").into(),
+            }
+        })
+        .collect();
+    if !run.is_ok() && !diagnostics.iter().any(|row| row.level == Level::Error) {
+        diagnostics.push(failed("biome", run));
+    }
+    (u32::try_from(files).unwrap_or(u32::MAX), diagnostics)
+}
+
+fn biome_position(location: &Value) -> Option<(u32, u32)> {
+    let offset = usize::try_from(location["span"][0].as_u64()?).ok()?;
+    let before = location["sourceCode"].as_str()?.get(..offset)?;
+    let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+    let column = before.rsplit('\n').next()?.chars().count() + 1;
+    Some((u32::try_from(line).ok()?, u32::try_from(column).ok()?))
+}
+
 fn type_files(run: &ToolRun) -> Option<u32> {
     run.out
         .lines()
@@ -352,6 +434,22 @@ mod tests {
     }
 
     #[test]
+    fn biome_counts_files_and_keeps_source_locations() {
+        let run = ToolRun {
+            exit_code: 1,
+            out: r#"{"summary":{"changed":0,"unchanged":2},"diagnostics":[{"category":"lint/suspicious/noDebugger","severity":"error","description":"Unexpected debugger statement","location":{"path":{"file":"/project/a.js"},"span":[3,11],"sourceCode":"é\ndebugger;"}}]}"#.into(),
+            ..ToolRun::default()
+        };
+        let (files, diagnostics) = biome_findings(Path::new("/project"), &run);
+        assert_eq!(files, 2);
+        assert_eq!(diagnostics.len(), 1);
+        let diagnostic = &diagnostics[0];
+        assert_eq!(diagnostic.path, "a.js");
+        assert_eq!((diagnostic.line, diagnostic.column), (2, 1));
+        assert_eq!(diagnostic.rule, "lint/suspicious/noDebugger");
+    }
+
+    #[test]
     fn tsc_keeps_mixed_diagnostics_and_message_details() {
         let run = ToolRun { exit_code: 2, out: "src/foo (old).ts(4,2): error TS2322: bad type\n  detail\nerror TS2688: missing type library\n".into(), ..ToolRun::default() };
         let diagnostics = type_findings(Path::new("/project"), &run);
@@ -386,6 +484,10 @@ mod tests {
             ..ToolRun::default()
         };
         assert_eq!(lint_findings(Path::new("."), &run).1[0].level, Level::Error);
+        assert_eq!(
+            biome_findings(Path::new("."), &run).1[0].level,
+            Level::Error
+        );
         assert_eq!(type_findings(Path::new("."), &run)[0].level, Level::Error);
     }
 }

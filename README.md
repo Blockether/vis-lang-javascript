@@ -1,6 +1,6 @@
 # vis-lang-javascript
 
-A native Rust extension for JavaScript and TypeScript projects. It uses the project’s own check and test tools and keeps one Node or Bun REPL per project in the session.
+A native Rust extension for JavaScript and TypeScript projects. It uses the project’s own formatters, checkers and test runners and keeps one Node or Bun REPL per project in the session.
 
 ## Install
 
@@ -20,7 +20,8 @@ print(checks["text"])
 print(checks["is_clean"])
 ```
 
-- `js.check()` runs project-local ESLint and `tsc` without fixing files or emitting code. Its diagnostics say which checks ran or were skipped. It does not install dependencies.
+- `js.check()` runs project-local ESLint, Biome lint and `tsc` without fixing files or emitting code. Its diagnostics say which checks ran or were skipped.
+- `js.format(paths="src/app.ts")` writes changes with local Prettier, Biome or Oxfmt. Add `dry=True` to preview. `js.format(source="const n=1", filename="app.ts")` returns formatted source without writing. Neither tool installs dependencies.
 
 - `js.run_tests()` runs Vitest or Jest if declared, otherwise `node --test` or `bun test`. Use `paths` and `keyword` to select tests. Read `is_passed`, `failures` and `output` on the result.
 - `js.repl_start()` starts a REPL. A second start keeps the running process. Use `cwd` to choose the project and `env_file` to load project variables.

@@ -1,4 +1,5 @@
 mod check;
+mod format;
 mod repl;
 mod runner;
 mod runtime;
@@ -19,6 +20,9 @@ impl Tool for Method {
                 .session_root()
                 .await?
                 .ok_or_else(|| fault("Missing session root"))?;
+            if self.0 == "format" {
+                return encode_result(format::run(cx, &base, &args).await?).map(vis_lang::present);
+            }
             let cwd = text(&args, "cwd");
             if matches!(self.0, "check" | "run_tests") {
                 let first = args["paths"]
@@ -67,6 +71,7 @@ fn fault(message: impl Into<String>) -> Error {
 fn main() -> Result<()> {
     let worker = [
         "check",
+        "format",
         "run_tests",
         "repl_start",
         "repl_status",

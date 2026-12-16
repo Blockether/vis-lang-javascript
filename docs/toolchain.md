@@ -22,18 +22,37 @@ nvm `default` alias. Node must be 22.18 or newer. The selected Node bin director
 
 ## Project checks
 
-`js.check(cwd="", timeout_s=120)` runs the project-local `eslint --format json .` and
-`tsc --noEmit` when present. Both use project-selected Node, even in a Bun project.
+`js.check(cwd="", timeout_s=120)` runs project-local `eslint --format json .`,
+`biome lint --reporter=json .` and `tsc --noEmit` when present. They use the project’s
+Node, even in a Bun project.
 The tools must be installed in `node_modules/.bin` in the project or a parent up to
 its repository root. No global binaries are used and nothing is installed.
 
 TypeScript uses the nearest `tsconfig.json` or `jsconfig.json`. It checks that
 config's files, not a solution build of referenced projects. Incremental metadata
-goes into session scratch. The `files` count is from ESLint only.
+goes into session scratch. The `files` count is the larger of the two linter counts, not a sum.
 
 Coverage diagnostics say which checks ran and why one was skipped. A skipped tool
 that the project configures or declares counts as a warning, and no tools running
 never counts as clean. `timeout_s` applies to each check separately.
+
+## Formatting
+
+Pass `paths` as a file path or a nonempty list of file paths. All files must exist inside
+the session root. Relative paths resolve from `cwd` (default: session root). Directories
+and globs are not accepted. Changed files are written unless you pass `dry=True`.
+The result reports `changed`, `unchanged`, `lines_added`, `lines_removed` and
+whether any files were written (`is_written`).
+
+For in-memory formatting, pass `source` instead of `paths`. Empty source is valid.
+Use `filename` to select the parser and help find config (default: `stdin.js`). It never
+names a write target. The returned `source` contains the formatted text.
+
+The nearest formatter config wins. At the same level, Biome config takes precedence,
+then Oxfmt config, then Prettier config (including the `prettier` key in `package.json`).
+If no config exists, exactly one formatter must be installed locally. Binaries must be in
+`node_modules/.bin` in the project or a parent up to its repository root. No global binaries
+are used and nothing is installed.
 
 ## Test runs
 

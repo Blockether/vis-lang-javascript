@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {mkdirSync, mkdtempSync, writeFileSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 assert.ok(process.env.VIS_HOME, 'Set VIS_HOME to a test installation');
@@ -41,6 +41,10 @@ assert (await js.repl_status(cwd='unrecognized'))['state']=='stopped'`);
 if (process.argv.slice(2).join(' ') !== '--format json .') process.exit(2);
 console.log(JSON.stringify([{filePath:process.cwd()+'/a.js',messages:[{severity:1,line:1,column:2,ruleId:'no-unused-vars',message:'unused'}]}]));
 `,{mode:0o755});
+ writeFileSync(join(tools,'biome'),`#!/usr/bin/env node
+if (process.argv.slice(2).join(' ') !== 'lint --reporter=json .') process.exit(2);
+console.log(JSON.stringify({summary:{unchanged:1},diagnostics:[{category:'lint/suspicious/noDebugger',severity:'warning',description:'Unexpected debugger statement',location:{path:{file:'a.js'},span:[0,8],sourceCode:'debugger;'}}]}));
+`,{mode:0o755});
  writeFileSync(join(tools,'tsc'),`#!/usr/bin/env node
 if (!process.argv.includes('--noEmit') || !process.argv.includes('--tsBuildInfoFile')) process.exit(1);
 console.log('b.ts(3,4): error TS2322: type mismatch');
@@ -48,11 +52,40 @@ console.log('Files: 1');
 process.exitCode=2;
 `,{mode:0o755});
  await run(`report=await js.check(cwd='checks')
-assert report['files']==1 and report['errors']==1 and report['warnings']==1,report
-assert {d['rule'] for d in report['diagnostics']}=={'check/coverage','no-unused-vars','TS2322'},report
+assert report['files']==1 and report['errors']==1 and report['warnings']==2,report
+assert {d['rule'] for d in report['diagnostics']}=={'check/coverage','no-unused-vars','lint/suspicious/noDebugger','TS2322'},report
 assert isinstance(report['text'],str) and report['text'].strip(),report
 print(report['text'])`);
  await run(`assert (await js.repl_stop(cwd='checks'))['state']=='stopped'`);
+ const sourceFile=join(project,'input.ts');
+ const original='let a=1;';
+ const formatted='let a = 1;';
+ writeFileSync(sourceFile,original);
+ writeFileSync(join(project,'.prettierrc'),'{}');
+ writeFileSync(join(tools,'prettier'),`#!/usr/bin/env node
+const [flag, file, ...rest] = process.argv.slice(2);
+if (flag !== '--stdin-filepath' || !file.endsWith('.ts') || rest.length) process.exit(2);
+process.stdout.write(require('node:fs').readFileSync(0,'utf8').replace('a=1','a = 1'));
+`,{mode:0o755});
+ await run(`report=await js.format(cwd='checks',paths=['input.ts'],dry=True)
+assert report['changed']==['input.ts'] and not report['is_written'],report
+report=await js.format(cwd='checks',source='let a=1;',filename='input.ts')
+assert report['source']=='let a = 1;' and not report['is_written'],report
+report=await js.format(cwd='checks',source='',filename='input.ts')
+assert report['source']=='' and not report['is_written'],report
+for args in ({}, {'paths':[]}, {'paths':['input.ts','missing.ts']},
+             {'paths':'input.ts','write':False}, {'paths':'input.ts','is_written':False},
+             {'paths':'input.ts','dry':'false'}, {'paths':'input.ts','source':''}):
+    try:
+        await js.format(cwd='checks',**args)
+    except Exception:
+        pass
+    else:
+        raise AssertionError(args)`);
+ assert.equal(readFileSync(sourceFile,'utf8'),original);
+ await run(`report=await js.format(cwd='checks',paths='input.ts')
+assert report['changed']==['input.ts'] and report['is_written'],report`);
+ assert.equal(readFileSync(sourceFile,'utf8'),formatted);
  }
  for(const runtime of process.argv.slice(2)){
  assert.ok(['node','bun'].includes(runtime));

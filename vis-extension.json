@@ -2,7 +2,7 @@
   "contract_version": 2,
   "name": "vis-lang-javascript",
   "version": "0.6.0",
-  "description": "JavaScript and TypeScript checks, tests and a managed REPL for Node.js and Bun.",
+  "description": "JavaScript and TypeScript formatting, checks, tests and a managed REPL for Node.js and Bun.",
   "category": "tools",
   "alias": "js",
   "permissions": {
@@ -12,8 +12,8 @@
     "files": [
       {
         "path": "${root}",
-        "mode": "read",
-        "reason": "Read project check and test configuration, runtime selections and Nest build files."
+        "mode": "read_write",
+        "reason": "Read project configuration and write explicitly selected files when formatting."
       }
     ]
   },
@@ -36,7 +36,7 @@
             "label": "Check JavaScript project",
             "presenter": "lint"
           },
-          "doc": "Run the project-local ESLint and TypeScript compiler without fixing or emitting code. ESLint checks the project directory; tsc checks the nearest tsconfig.json or jsconfig.json, not a build of referenced projects. Each tool reports whether it ran or was skipped. No tools running, or a required tool missing, never counts as clean. No dependencies are installed.",
+          "doc": "Run project-local ESLint, Biome lint and the TypeScript compiler without fixing or emitting code. ESLint and Biome lint the project directory; tsc checks the nearest tsconfig.json or jsconfig.json, not a build of referenced projects. Each tool reports whether it ran or was skipped. No tools running, or a required tool missing, never counts as clean. No dependencies are installed.",
           "id": "check",
           "parameters": [
             {
@@ -58,6 +58,55 @@
             "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/lint_result"
           },
           "tag": "verification"
+        },
+        {
+          "activity": {
+            "label": "Format JavaScript or TypeScript",
+            "presenter": "format"
+          },
+          "doc": "Format explicit files with project-local Prettier, Biome, or Oxfmt. File mode writes changed files by default; dry=true previews without writing. Pass source instead of paths to format in memory, even when source is empty. filename hints at the source language and config; it is never a write target. No dependencies are installed.",
+          "id": "format",
+          "parameters": [
+            {
+              "doc": "One existing file path or a nonempty list of file paths. No directories or globs. Omit when using source.",
+              "name": "paths",
+              "required": false,
+              "type": [
+                "string",
+                "array"
+              ]
+            },
+            {
+              "doc": "Source to format in memory, including an empty string. Omit when using paths.",
+              "name": "source",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "doc": "Filename hint for source, relative to cwd unless absolute. Defaults to stdin.js.",
+              "name": "filename",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": "",
+              "doc": "Base directory for paths and filename; defaults to the session root.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Preview file changes without writing. Source is always in memory.",
+              "name": "dry",
+              "required": false,
+              "type": "boolean"
+            }
+          ],
+          "result": {
+            "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/format_result"
+          },
+          "tag": "mutation"
         },
         {
           "activity": {
