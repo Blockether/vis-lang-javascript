@@ -1,7 +1,7 @@
 {
   "contract_version": 2,
   "name": "vis-lang-javascript",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "JavaScript and TypeScript formatting, checks, tests and a managed REPL for Node.js and Bun.",
   "category": "tools",
   "alias": "js",
