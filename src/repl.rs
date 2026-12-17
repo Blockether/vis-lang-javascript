@@ -426,7 +426,7 @@ impl Drop for Pending<'_> {
 }
 
 async fn eval(cx: &CallContext, live: &mut Live, args: &Value, id: String) -> Result<Value> {
-    let timeout = args["timeout_ms"].as_u64().unwrap_or(30_000);
+    let timeout = crate::timeout(args, 30.0)?;
     let code = args["code"].as_str().ok_or(Error::BadArguments)?;
     let start = Instant::now();
     live.seq += 1;
@@ -454,7 +454,7 @@ async fn eval(cx: &CallContext, live: &mut Live, args: &Value, id: String) -> Re
     };
     task.send("1\n", false).await?;
     let mut timed_out = false;
-    let res = match answer(cx, &response, Duration::from_millis(timeout)).await? {
+    let res = match answer(cx, &response, timeout).await? {
         Some(v) => v,
         None => {
             timed_out = true;
@@ -470,7 +470,7 @@ async fn eval(cx: &CallContext, live: &mut Live, args: &Value, id: String) -> Re
     };
     *guard.response = None;
     let error = if timed_out {
-        format!("Evaluation timed out after {timeout} ms")
+        format!("Evaluation timed out after {} s", timeout.as_secs_f64())
     } else if let Some(s) = res["syntax"].as_str() {
         format!("{s}\nThe code was not evaluated.")
     } else {

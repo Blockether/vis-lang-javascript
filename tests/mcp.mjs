@@ -117,9 +117,9 @@ for i in range(20):
  assert result['value']=='42',result
  assert '42' in result['text'],result
 print('median ms',statistics.median(times))
-assert (await js.repl_eval(cwd='${runtime}',code='await new Promise(()=>{})',timeout_ms=250))['error']
+assert (await js.repl_eval(cwd='${runtime}',code='await new Promise(()=>{})',timeout=0.25))['error']
 assert (await js.repl_eval(cwd='${runtime}',code='kept'))['value']=='40'
-assert (await js.repl_eval(cwd='${runtime}',code='while(true){}',timeout_ms=250))['error']
+assert (await js.repl_eval(cwd='${runtime}',code='while(true){}',timeout=0.25))['error']
 assert (await js.repl_eval(cwd='${runtime}',code='kept'))['value']=='40'
 assert (await js.repl_stop(cwd='${runtime}'))['state']=='stopped'
 assert (await js.repl_status(cwd='${runtime}'))['state']=='stopped'`);

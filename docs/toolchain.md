@@ -22,7 +22,7 @@ nvm `default` alias. Node must be 22.18 or newer. The selected Node bin director
 
 ## Project checks
 
-`js.check(cwd="", timeout_s=120)` runs project-local `eslint --format json .`,
+`js.check(cwd="", timeout=120)` runs project-local `eslint --format json .`,
 `biome lint --reporter=json .` and `tsc --noEmit` when present. They use the project’s
 Node, even in a Bun project.
 The tools must be installed in `node_modules/.bin` in the project or a parent up to
@@ -34,7 +34,7 @@ goes into session scratch. The `files` count is the larger of the two linter cou
 
 Coverage diagnostics say which checks ran and why one was skipped. A skipped tool
 that the project configures or declares counts as a warning, and no tools running
-never counts as clean. `timeout_s` applies to each check separately.
+never counts as clean. `timeout` (seconds) applies to each check separately.
 
 ## Formatting
 
@@ -70,10 +70,10 @@ files.
 - `keyword` runs only the tests whose name matches.
 - `max_failures` stops Jest, Vitest and bun test after that many failures (`--bail`). node:test has no
   failure limit, so it runs every test.
-- `timeout_s` abandons the run after that many seconds (900 by default).
+- `timeout` abandons the run after that many seconds (900 by default).
 
 The tool raises `ToolMissing` when a declared runner is not installed, and `ToolTimeout` when the
-run outlives `timeout_s`.
+run outlives `timeout`.
 
 ## REPL
 
@@ -126,7 +126,7 @@ On Bun, `Bun.Transpiler` in `replMode` compiles the code, and `node:vm` runs it.
 
 ### Timeouts
 
-`timeout_ms` sets how long `js.repl_eval` waits for the answer (30000 by default). After the
+`timeout` sets how many seconds `js.repl_eval` waits for the answer (30 by default). After the
 timeout the code is interrupted, and the REPL state stays:
 
 - Synchronous code, such as a busy loop, stops at once.

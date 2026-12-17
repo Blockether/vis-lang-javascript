@@ -8,7 +8,7 @@ use serde_json::Value;
 use vis_extension::{CallContext, Result};
 use vis_lang::{Diagnostic, Level, LintResult, ToolRun};
 
-use crate::{fault, runner::Scratch, runtime};
+use crate::{runner::Scratch, runtime};
 
 pub(crate) const BIOME_CONFIGS: &[&str] = &["biome.json", "biome.jsonc"];
 
@@ -96,13 +96,7 @@ fn coverage(level: Level, message: impl Into<String>) -> Diagnostic {
 }
 
 pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResult> {
-    let timeout = match args.get("timeout_s") {
-        None | Some(Value::Null) => 120,
-        Some(value) => value
-            .as_u64()
-            .filter(|n| *n > 0)
-            .ok_or_else(|| fault("timeout_s must be a positive integer"))?,
-    };
+    let timeout = crate::timeout(args, 120.0)?;
     crate::repl::warm(cx, root).await;
     let eslint = binary(root, "eslint");
     let biome = binary(root, "biome");
@@ -248,11 +242,9 @@ async fn invoke(
     root: &Path,
     launch: &runtime::Launch,
     argv: Vec<String>,
-    timeout: u64,
+    timeout: Duration,
 ) -> Result<ToolRun> {
-    let mut run = vis_lang::run(cx, argv)
-        .cwd(root)
-        .timeout(Duration::from_secs(timeout));
+    let mut run = vis_lang::run(cx, argv).cwd(root).timeout(timeout);
     if let Some((name, value)) = launch.env() {
         run = run.env(name, value);
     }

@@ -4,6 +4,7 @@ mod repl;
 mod runner;
 mod runtime;
 use serde_json::Value;
+use std::time::Duration;
 use vis_extension::{CallContext, Error, Extension, HandlerFuture, Result, Tool, encode_result};
 
 struct Method(&'static str);
@@ -67,6 +68,18 @@ fn text<'a>(args: &'a Value, key: &str) -> &'a str {
 }
 fn fault(message: impl Into<String>) -> Error {
     Error::fault("javascript", message, None)
+}
+/// Read `timeout` in seconds, or `default` when it is absent.
+fn timeout(args: &Value, default: f64) -> Result<Duration> {
+    let seconds = match args.get("timeout") {
+        None | Some(Value::Null) => default,
+        Some(value) => value
+            .as_f64()
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .ok_or_else(|| fault("timeout must be a positive number of seconds"))?,
+    };
+    Duration::try_from_secs_f64(seconds)
+        .map_err(|_| fault("timeout must be a positive number of seconds"))
 }
 fn main() -> Result<()> {
     let worker = [

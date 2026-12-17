@@ -25,8 +25,8 @@ const NODE_TEST_FILES: &str = "**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts}";
 const DECLARED: [&str; 2] = ["vitest", "jest"];
 /// Why a declared runner cannot run on Bun.
 const NODE_ONLY: &str = "uses Node; runtime='bun' is not supported";
-/// How long a run may take unless the caller sets `timeout_s`.
-const TIMEOUT_S: u64 = 900;
+/// Seconds a run may take unless the caller sets `timeout`.
+const TIMEOUT: f64 = 900.0;
 
 /// Run the project's own test runner in `root` and count its report.
 ///
@@ -102,18 +102,11 @@ impl Options {
         if max_failures < 0 {
             return Err(fault("max_failures must be a nonnegative integer"));
         }
-        let seconds = match args.get("timeout_s") {
-            None | Some(Value::Null) => TIMEOUT_S,
-            Some(value) => value
-                .as_u64()
-                .filter(|seconds| *seconds != 0)
-                .ok_or_else(|| fault("timeout_s must be a positive integer"))?,
-        };
         Ok(Self {
             paths: paths(args),
             keyword: text(args, "keyword").to_owned(),
             max_failures,
-            timeout: Duration::from_secs(seconds),
+            timeout: crate::timeout(args, TIMEOUT)?,
             requested: text(args, "runtime").to_owned(),
         })
     }
@@ -1173,9 +1166,15 @@ Error [ERR_TEST_FAILURE]: 2 == 3
     }
 
     #[test]
-    fn a_timeout_must_be_positive() {
-        let refused = message(options(json!({"timeout_s": 0})).expect_err("a refusal"));
-        assert!(refused.contains("timeout_s"));
+    fn a_timeout_must_be_positive_seconds() {
+        for wrong in [json!(0), json!(-1), json!(true), json!("1")] {
+            let refused = message(options(json!({"timeout": wrong})).expect_err("a refusal"));
+            assert!(refused.contains("timeout"), "{wrong} is refused");
+        }
+        assert_eq!(
+            options(json!({"timeout": 1.5})).expect("a timeout").timeout,
+            Duration::from_millis(1500)
+        );
     }
 
     #[test]
