@@ -68,6 +68,107 @@ fn ts_config(root: &Path) -> Option<PathBuf> {
         .find(|config| config.is_file())
 }
 
+/// The configs `tsc --project` must check: the config itself unless it is an
+/// empty solution (`"files": []` and no `include`), then each project it references.
+fn ts_projects(config: &Path) -> Vec<PathBuf> {
+    let mut projects = Vec::new();
+    let mut seen = Vec::new();
+    let mut queue = vec![config.to_path_buf()];
+    while let Some(config) = queue.pop() {
+        if seen.contains(&config) {
+            continue;
+        }
+        seen.push(config.clone());
+        let parsed = std::fs::read_to_string(&config)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&jsonc(&text)).ok())
+            .unwrap_or_default();
+        let references = parsed["references"].as_array().cloned().unwrap_or_default();
+        let solution = parsed["files"].as_array().is_some_and(Vec::is_empty)
+            && parsed.get("include").is_none();
+        if !(solution && !references.is_empty()) {
+            projects.push(config.clone());
+        }
+        let dir = config.parent().unwrap_or(Path::new("."));
+        for reference in references.iter().rev() {
+            let Some(path) = reference["path"].as_str() else {
+                continue;
+            };
+            let path = dir.join(path);
+            queue.push(if path.is_dir() {
+                path.join("tsconfig.json")
+            } else {
+                path
+            });
+        }
+    }
+    projects
+}
+
+/// JSON with comments and trailing commas, as tsconfig allows, made plain JSON.
+fn jsonc(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut string = false;
+    while let Some(c) = chars.next() {
+        if string {
+            out.push(c);
+            if c == '\\' {
+                out.extend(chars.next());
+            } else if c == '"' {
+                string = false;
+            }
+            continue;
+        }
+        match (c, chars.peek()) {
+            ('"', _) => {
+                string = true;
+                out.push(c);
+            }
+            ('/', Some('/')) => while chars.next_if(|&n| n != '\n').is_some() {},
+            ('/', Some('*')) => {
+                chars.next();
+                let mut last = ' ';
+                for n in chars.by_ref() {
+                    if last == '*' && n == '/' {
+                        break;
+                    }
+                    last = n;
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    // Drop a comma that only whitespace separates from a closing bracket.
+    let mut plain = String::with_capacity(out.len());
+    let mut rest = out.chars().peekable();
+    let mut string = false;
+    while let Some(c) = rest.next() {
+        if string {
+            plain.push(c);
+            if c == '\\' {
+                plain.extend(rest.next());
+            } else if c == '"' {
+                string = false;
+            }
+            continue;
+        }
+        if c == ',' {
+            let tail: String = rest
+                .clone()
+                .skip_while(|n| n.is_whitespace())
+                .take(1)
+                .collect();
+            if tail == "}" || tail == "]" {
+                continue;
+            }
+        }
+        string = c == '"';
+        plain.push(c);
+    }
+    plain
+}
+
 fn lint_expected(root: &Path) -> bool {
     scope(root).any(|dir| {
         let manifest = runtime::json(dir.join("package.json"));
@@ -112,7 +213,9 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
     } else {
         None
     };
-    if let (Some(eslint), Some(launch)) = (eslint, &launch) {
+    // A transitive eslint binary without a project config checks no files.
+    let eslint_wanted = lint_expected(root);
+    if let (Some(eslint), Some(launch)) = (eslint.clone().filter(|_| eslint_wanted), &launch) {
         let argv = vec![eslint, "--format".into(), "json".into(), ".".into()];
         let output = invoke(cx, root, launch, argv, timeout).await?;
         (files, diagnostics) = lint_findings(root, &output);
@@ -127,15 +230,18 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
         commands.push(output.command);
         ran = true;
     } else {
-        let level = if lint_expected(root) {
-            Level::Warning
-        } else {
-            Level::Info
+        let (level, message) = match (eslint_wanted, eslint.is_some()) {
+            (true, _) => (
+                Level::Warning,
+                "ESLint: skipped; no project-local executable",
+            ),
+            (false, true) => (
+                Level::Info,
+                "ESLint: skipped; the project has no ESLint config",
+            ),
+            (false, false) => (Level::Info, "ESLint: skipped; no project-local executable"),
         };
-        diagnostics.push(coverage(
-            level,
-            "ESLint: skipped; no project-local executable",
-        ));
+        diagnostics.push(coverage(level, message));
     }
     if let (Some(biome), Some(launch)) = (biome, &launch) {
         let argv = vec![biome, "lint".into(), "--reporter=json".into(), ".".into()];
@@ -170,37 +276,39 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
     match (config, tsc, launch) {
         (Some(config), Some(tsc), Some(launch)) => {
             let scratch = Scratch::new(cx, "check").await?;
-            let argv = vec![
-                tsc,
-                "--noEmit".into(),
-                "--pretty".into(),
-                "false".into(),
-                "--project".into(),
-                config.to_string_lossy().into_owned(),
-                "--incremental".into(),
-                "--diagnostics".into(),
-                "--tsBuildInfoFile".into(),
-                scratch
-                    .path()
-                    .join("check.tsbuildinfo")
-                    .to_string_lossy()
-                    .into_owned(),
-            ];
-            let output = invoke(cx, root, &launch, argv, timeout).await?;
-            diagnostics.extend(type_findings(root, &output));
-            let files = type_files(&output);
-            let config = relative(root, &config);
-            diagnostics.push(match files {
-                Some(n) if n > 0 => coverage(
-                    Level::Info,
-                    format!("TypeScript: checked {config} ({n} files including libraries)"),
-                ),
-                _ => coverage(
-                    Level::Warning,
-                    format!("TypeScript: no files reported for {config}"),
-                ),
-            });
-            commands.push(output.command);
+            for (index, project) in ts_projects(&config).into_iter().enumerate() {
+                let argv = vec![
+                    tsc.clone(),
+                    "--noEmit".into(),
+                    "--pretty".into(),
+                    "false".into(),
+                    "--project".into(),
+                    project.to_string_lossy().into_owned(),
+                    "--incremental".into(),
+                    "--diagnostics".into(),
+                    "--tsBuildInfoFile".into(),
+                    scratch
+                        .path()
+                        .join(format!("check-{index}.tsbuildinfo"))
+                        .to_string_lossy()
+                        .into_owned(),
+                ];
+                let output = invoke(cx, root, &launch, argv, timeout).await?;
+                diagnostics.extend(type_findings(root, &output));
+                let files = type_files(&output);
+                let project = relative(root, &project);
+                diagnostics.push(match files {
+                    Some(n) if n > 0 => coverage(
+                        Level::Info,
+                        format!("TypeScript: checked {project} ({n} files including libraries)"),
+                    ),
+                    _ => coverage(
+                        Level::Warning,
+                        format!("TypeScript: no files reported for {project}"),
+                    ),
+                });
+                commands.push(output.command);
+            }
             ran = true;
         }
         (Some(_), _, _) => diagnostics.push(coverage(
@@ -466,6 +574,41 @@ mod tests {
             type_findings(Path::new("."), &unrecognized)[0].level,
             Level::Error
         );
+    }
+
+    #[test]
+    fn a_solution_config_checks_its_references() {
+        let dir = std::env::temp_dir().join(format!("vis-js-refs-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("lib")).unwrap();
+        std::fs::write(
+            dir.join("tsconfig.json"),
+            "{\n  // solution\n  \"files\": [],\n  \"references\": [{ \"path\": \"./tsconfig.app.json\" }, { \"path\": \"lib\" },],\n}",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("tsconfig.app.json"),
+            "{ /* app */ \"include\": [\"src\"] }",
+        )
+        .unwrap();
+        std::fs::write(dir.join("lib/tsconfig.json"), "{}").unwrap();
+        let projects = ts_projects(&dir.join("tsconfig.json"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            projects,
+            [dir.join("tsconfig.app.json"), dir.join("lib/tsconfig.json")]
+        );
+        let single = std::env::temp_dir().join(format!("vis-js-one-{}.json", std::process::id()));
+        std::fs::write(&single, r#"{"include":["src"],"references":[]}"#).unwrap();
+        assert_eq!(ts_projects(&single), std::slice::from_ref(&single));
+        std::fs::remove_file(&single).unwrap();
+    }
+
+    #[test]
+    fn jsonc_keeps_strings_and_drops_comments_and_trailing_commas() {
+        let plain = jsonc("{\"a\": \"// not a comment\", /* x */ \"b\": [1, 2,], // y\n}");
+        let value: Value = serde_json::from_str(&plain).unwrap();
+        assert_eq!(value["a"], "// not a comment");
+        assert_eq!(value["b"], serde_json::json!([1, 2]));
     }
 
     #[test]
